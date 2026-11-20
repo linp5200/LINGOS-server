@@ -297,6 +297,7 @@ ALERT_MAIN_SRCS = $(SRC_DIR)/alert/alertd.c
 
 VISION_CORE_SRCS = \
                    $(SRC_DIR)/monitor/camera_input.c \
+                   $(SRC_DIR)/monitor/monitor_config.c \
                    $(SRC_DIR)/vision/detection_engine.c \
                    $(SRC_DIR)/vision/spatial_mapper.c \
                    $(SRC_DIR)/vision/tracker.c \

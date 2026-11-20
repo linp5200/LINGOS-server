@@ -226,14 +226,32 @@ static void vision_report_results(detection_result_t *results, int count) {
  * 检测线程
  * ============================================================ */
 
+static monitor_config_t g_camera_cfg;
+
+/* vision_config_t 与 monitor_config_t 的采集字段同名；camera_init 只读采集面，
+ * 这里显式构造一份 monitor 配置，避免把检测配置指针强转给采集层。 */
+static void camera_cfg_sync(void) {
+    monitor_config_set_defaults(&g_camera_cfg);
+    g_camera_cfg.camera_device = g_config.camera_device;
+    snprintf(g_camera_cfg.device_path, sizeof(g_camera_cfg.device_path), "%s", g_config.device_path);
+    snprintf(g_camera_cfg.camera_source, sizeof(g_camera_cfg.camera_source), "%s", g_config.camera_source);
+    snprintf(g_camera_cfg.rtsp_url, sizeof(g_camera_cfg.rtsp_url), "%s", g_config.rtsp_url);
+    g_camera_cfg.rtsp_frame_port = g_config.rtsp_frame_port;
+    g_camera_cfg.rtsp_http_port = g_config.rtsp_http_port;
+    g_camera_cfg.width = g_config.width;
+    g_camera_cfg.height = g_config.height;
+    g_camera_cfg.fps = g_config.fps;
+}
+
 static void* detect_thread_func(void *arg) {
     (void)arg;
+    camera_cfg_sync();
 
     /* 【0.7.0 S2-1 修复】无摄像头 ≠ 崩溃：降级为"视觉待机"+30s 重试
      *   旧行为：camera_init 失败 → REPORT_ERROR → abort() 崩溃 →
      *   supervisor/watchdog 反复重启（先生真机 2026-09-24：无摄像头设备崩溃循环）。
      *   新行为：进程保持存活；摄像头可用后自动恢复（热插拔自愈）。 */
-    int camera_ok = (camera_init(&g_config) == 0);
+    int camera_ok = (camera_init(&g_camera_cfg) == 0);
     if (!camera_ok) {
         LOG_WARN_T("Visiond", "Camera", "InitFail",
                    "camera unavailable — vision STANDBY mode (retry every 30s, process stays alive)");
@@ -253,7 +271,7 @@ static void* detect_thread_func(void *arg) {
         if (!camera_ok) {
             for (int i = 0; i < 30 && g_running; i++) sleep(1);
             if (!g_running) break;
-            if (camera_init(&g_config) == 0) {
+            if (camera_init(&g_camera_cfg) == 0) {
                 camera_ok = 1;
                 LOG_INFO_T("Visiond", "Camera", "Recovered", "camera initialized after retry");
             }
