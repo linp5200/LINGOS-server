@@ -38,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lingos_device.manager import DeviceManager
+from c_bridge import CBridge
 
 def _detect_version() -> str:
     """版本单一事实源：env LINGOS_VERSION > 仓库 VERSION > /LINGOS/version。"""
@@ -924,6 +925,38 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"events": self.store.events()})
             return
+        if path == "/api/c/health":
+            if not self._require():
+                return
+            self._json(200, self.c_bridge.health())
+            return
+        if path == "/api/c/pair":
+            if not self._require("admin"):
+                return
+            self._json(200, self.c_bridge.pairing())
+            return
+        if path == "/api/c/events":
+            usr = self._require("admin")
+            if not usr:
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            once = (q.get("once") or [""])[0] == "1"
+            try:
+                for i in range(1 if once else 100):
+                    payload = {"state": self.c_bridge.last_state, "health": self.c_bridge.health(),
+                               "pairing": self.c_bridge.pairing()}
+                    self.wfile.write(("event: c-status\ndata: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                    if once:
+                        break
+                    time.sleep(3)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         if path == "/api/acl":
             if not self._require():
                 return
@@ -1194,6 +1227,31 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.store.create_api_token(usr["id"], str(body.get("name") or "app"))
             self.store.event("auth", "issued API token")
             self._json(200, {"ok": True, "token": raw, "user": usr["username"]})
+            return
+        if path == "/api/c/cmd":
+            usr = self._require()
+            if not usr:
+                return
+            if usr["role"] != "admin":
+                self._json(403, {"error": "admin required"})
+                return
+            cmd = str(body.get("cmd") or "")
+            args = body.get("args") or {}
+            if not isinstance(args, dict):
+                self._json(400, {"error": "args must be object"})
+                return
+            rid = str(body.get("request_id") or "")[:80]
+            res = self.c_bridge.command(cmd, args, confirmed=body.get("confirm") is True)
+            code = res.get("code", "")
+            self.store.event("c_cmd", f"{usr['username']} {cmd[:80]} {code or 'ok'} rid={rid}")
+            if res.get("ok") is True:
+                self._json(200, {"ok": True, "data": res.get("data"), "source": res.get("source", "http"), "request_id": rid})
+            elif code == "CONFIRM_REQUIRED":
+                self._json(409, {"ok": False, "code": code, "message": res.get("message"), "confirm_required": True})
+            elif code in ("C_UNPAIRED", "C_DISABLED", "C_WRITE_DISABLED", "BAD_REQUEST"):
+                self._json(400, {"ok": False, "code": code, "message": res.get("message")})
+            else:
+                self._json(503, {"ok": False, "code": code, "message": res.get("message"), "detail": res.get("detail", ""), "retryable": bool(res.get("retryable"))})
             return
         if path == "/api/cmd":
             # 系统命令面只给管理员：普通 user 不能打 C 内核命令（system.update/plugin.load 等）
@@ -2096,6 +2154,7 @@ def main() -> int:
         return 2
     store = Store(root)
     Handler.store = store
+    Handler.c_bridge = CBridge(root)
     Handler.manager = DeviceManager(store)
     Handler.web_dir = web
     Handler.lan = args.lan
