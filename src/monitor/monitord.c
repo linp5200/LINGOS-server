@@ -103,6 +103,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc - 1; i++) {
         if (strcmp(argv[i], "--app-id") == 0) app_id = argv[i + 1];
     }
+    /* 独立进程必须显式加载权限白名单；否则 camera_init 因 g_loaded=0 必然被拒。 */
+    { extern int permission_whitelist_acquire(void); if (permission_whitelist_acquire() != 0) LOG_WARN_T("Monitor", "Main", "PermWhitelist", "whitelist acquire failed (camera will be denied)"); }
     camera_set_app_id(app_id);
     LOG_INFO_T("Monitor", "Main", "Identity", "camera app_id='%s' (fail-closed if no CAMERA perm)", app_id);
 

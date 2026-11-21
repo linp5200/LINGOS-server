@@ -10,6 +10,7 @@
 
 #include "visiond.h"
 #include "../monitor/camera_input.h"   /* 【2026-10-10】采集层已迁至 monitor（先生 09-05 裁决）*/
+#include "../monitor/monitor_config.h"
 #include "vision_config.h"
 #include "detection_engine.h"
 #include "spatial_mapper.h"
@@ -226,6 +227,7 @@ static void vision_report_results(detection_result_t *results, int count) {
  * 检测线程
  * ============================================================ */
 
+/* 仅 detect 线程在 camera_init 前写入一次；不要把热重载/多线程接到这里。 */
 static monitor_config_t g_camera_cfg;
 
 /* vision_config_t 与 monitor_config_t 的采集字段同名；camera_init 只读采集面，
@@ -233,9 +235,9 @@ static monitor_config_t g_camera_cfg;
 static void camera_cfg_sync(void) {
     monitor_config_set_defaults(&g_camera_cfg);
     g_camera_cfg.camera_device = g_config.camera_device;
-    snprintf(g_camera_cfg.device_path, sizeof(g_camera_cfg.device_path), "%s", g_config.device_path);
-    snprintf(g_camera_cfg.camera_source, sizeof(g_camera_cfg.camera_source), "%s", g_config.camera_source);
-    snprintf(g_camera_cfg.rtsp_url, sizeof(g_camera_cfg.rtsp_url), "%s", g_config.rtsp_url);
+    safe_strncpy(g_camera_cfg.device_path, g_config.device_path, sizeof(g_camera_cfg.device_path));
+    safe_strncpy(g_camera_cfg.camera_source, g_config.camera_source, sizeof(g_camera_cfg.camera_source));
+    safe_strncpy(g_camera_cfg.rtsp_url, g_config.rtsp_url, sizeof(g_camera_cfg.rtsp_url));
     g_camera_cfg.rtsp_frame_port = g_config.rtsp_frame_port;
     g_camera_cfg.rtsp_http_port = g_config.rtsp_http_port;
     g_camera_cfg.width = g_config.width;
@@ -326,6 +328,8 @@ int main(int argc, char **argv) {
     (void)argv;
 
     log_system_init();
+    /* 独立进程必须显式加载权限白名单；否则 camera_init 会因 g_loaded=0 永久 fail-closed。 */
+    { extern int permission_whitelist_acquire(void); if (permission_whitelist_acquire() != 0) LOG_WARN_T("Visiond", "Main", "PermWhitelist", "whitelist acquire failed (camera will be denied)"); }
     LOG_INFO_T("Visiond", "Main", "Start", "LING OS Vision Daemon v%s starting", LINGOS_VERSION);
 
     signal(SIGTERM, signal_handler);
