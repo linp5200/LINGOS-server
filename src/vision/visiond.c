@@ -35,6 +35,7 @@
 #include <sys/un.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include "../security/permission_whitelist.h"
 
 /* ============================================================
  * 全局状态
@@ -273,6 +274,8 @@ static void* detect_thread_func(void *arg) {
         if (!camera_ok) {
             for (int i = 0; i < 30 && g_running; i++) sleep(1);
             if (!g_running) break;
+            /* 瞬时 acquire 失败后允许自愈；acquire 幂等。 */
+            (void)permission_whitelist_acquire();
             if (camera_init(&g_camera_cfg) == 0) {
                 camera_ok = 1;
                 LOG_INFO_T("Visiond", "Camera", "Recovered", "camera initialized after retry");
@@ -329,7 +332,9 @@ int main(int argc, char **argv) {
 
     log_system_init();
     /* 独立进程必须显式加载权限白名单；否则 camera_init 会因 g_loaded=0 永久 fail-closed。 */
-    { extern int permission_whitelist_acquire(void); if (permission_whitelist_acquire() != 0) LOG_WARN_T("Visiond", "Main", "PermWhitelist", "whitelist acquire failed (camera will be denied)"); }
+    if (permission_whitelist_acquire() != 0) {
+        LOG_ERROR_T("Visiond", "Main", "PermWhitelist", "whitelist acquire failed (camera will be denied)");
+    }
     LOG_INFO_T("Visiond", "Main", "Start", "LING OS Vision Daemon v%s starting", LINGOS_VERSION);
 
     signal(SIGTERM, signal_handler);
