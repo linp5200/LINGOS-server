@@ -9,8 +9,8 @@ import hashlib
 import json
 import os
 import re
-import socket
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -26,7 +26,6 @@ READ_ONLY_COMMANDS = frozenset({
     "skills.list", "skill.list", "skills.categories", "skill.categories",
     "skills.search", "skill.search",
 })
-ALLOWED_ARG_KEYS = {}
 MAX_BODY = 8 * 1024  # matches C http_server request buffer
 MAX_RESPONSE = 256 * 1024
 
@@ -60,6 +59,9 @@ class CBridge:
         self.last_error = ""
         self.last_check = 0.0
         self.last_state = "unpaired" if not self.token else "offline"
+        self._health_lock = threading.Lock()
+        self._health_at = 0.0
+        self._health_value = None
         if not self.token:
             self.token = self._token_from_state()
             self.token_source = "state" if self.token else ""
@@ -174,16 +176,6 @@ class CBridge:
         return self._pair()
 
     # ---------- health ----------
-    def _tcp_ok(self) -> tuple[bool, str]:
-        try:
-            u = urllib.parse.urlsplit(self.http)
-            host = u.hostname or "127.0.0.1"
-            port = u.port or (443 if u.scheme == "https" else 80)
-            with socket.create_connection((host, port), timeout=min(self.timeout, 2)):
-                return True, ""
-        except Exception as exc:
-            return False, str(exc)[:200]
-
     def health(self) -> dict:
         if not self.enabled:
             self.last_state = "disabled"
@@ -191,6 +183,10 @@ class CBridge:
         if not self.token:
             self.last_state = "unpaired"
             return {"state": "unpaired", "reason": "no C token configured"}
+        now = time.time()
+        with self._health_lock:
+            if self._health_value is not None and now - self._health_at < 2.0:
+                return dict(self._health_value)
         self.last_check = int(time.time())
         # Probe with a real, authenticated control command; TCP-only checks let any
         # local process squatting on 18080 masquerade as C.
@@ -198,15 +194,23 @@ class CBridge:
         if probe.get("ok") is True:
             self.last_state = "connected"
             self.last_error = ""
-            return {
+            out = {
                 "state": "connected",
                 "http": self.http,
                 "device_id": (self.paired or {}).get("device_id"),
                 "checked_at": self.last_check,
             }
+            with self._health_lock:
+                self._health_at = now
+                self._health_value = dict(out)
+            return out
         self.last_state = "offline"
         self.last_error = str(probe.get("message") or "")
-        return {"state": "offline", "reason": self.last_error, "checked_at": self.last_check}
+        out = {"state": "offline", "reason": self.last_error, "checked_at": self.last_check}
+        with self._health_lock:
+            self._health_at = now
+            self._health_value = dict(out)
+        return out
 
     # ---------- commands ----------
     def is_read_only(self, cmd: str) -> bool:

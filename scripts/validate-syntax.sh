@@ -51,6 +51,11 @@ if [ -f tests/test_lingos_web.py ]; then
 else
     note "无 lingos_web 单测"
 fi
+if [ -f tests/test_c_bridge.py ]; then
+    python3 tests/test_c_bridge.py 2>/tmp/syntax.err || { bad "c_bridge 单测"; cat /tmp/syntax.err; }
+else
+    note "无 c_bridge 单测"
+fi
 
 note "== Desktop Entry =="
 while IFS= read -r f; do

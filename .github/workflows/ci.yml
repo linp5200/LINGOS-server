@@ -22,3 +22,5 @@ jobs:
         run: bash scripts/validate-syntax.sh
       - name: Web/ACL/设备测试
         run: python3 tests/test_lingos_web.py
+      - name: C 桥接测试
+        run: python3 tests/test_c_bridge.py
