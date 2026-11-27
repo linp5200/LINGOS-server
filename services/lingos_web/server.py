@@ -798,37 +798,52 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._json(500, {"error": "preview unavailable", "detail": str(e)[:200]})
                 return
-            type_labels = {"light": "灯光", "lock": "门锁", "camera": "摄像头", "sensor": "传感器"}
             rooms = ["全部"]
             devices = []
             for d in self.store.devices():
                 state = d.get("state") or {}
-                label = type_labels.get(d.get("type"), "设备")
-                if label not in rooms:
-                    rooms.append(label)
+                room = str(state.get("room") or "未分区")[:32]
+                if room not in rooms:
+                    rooms.append(room)
                 online = bool(d.get("online"))
                 metric = ""
-                for key in ("brightness", "temperature", "humidity", "battery", "locked", "smoke", "stream"):
-                    if key in state:
-                        metric = str(state[key])
-                        break
-                icon = {"light": "light", "lock": "lock", "camera": "camera", "sensor": "sensor"}.get(d.get("type"), "sensor")
+                dtype = d.get("type")
+                if "brightness" in state:
+                    metric = f"亮度 {state['brightness']}%"
+                elif "temperature" in state:
+                    metric = f"{state['temperature']}°C"
+                elif "humidity" in state:
+                    metric = f"湿度 {state['humidity']}%"
+                elif "locked" in state:
+                    metric = "已上锁" if state.get("locked") else "未上锁"
+                elif "smoke" in state:
+                    metric = "正常" if not state.get("smoke") else "报警"
+                elif "stream" in state:
+                    metric = "在线" if state.get("stream") else "无视频流"
+                else:
+                    metric = "—"
+                if not online:
+                    metric = "离线"
+                icon = {"light": "light", "lock": "lock", "camera": "camera", "sensor": "sensor"}.get(dtype, "sensor")
                 devices.append({
                     "i": icon, "on": bool(state.get("on") or state.get("locked") or state.get("stream")),
-                    "room": label, "name": str(d.get("name") or "设备")[:64],
+                    "room": room, "name": str(d.get("name") or "设备")[:64],
                     "online": online, "stateLabel": "在线" if online else "离线",
-                    "metric": metric[:32] or "PVnodata",
+                    "metric": metric[:32],
                 })
+            events = self.store.events(8)
             online_n = sum(1 for d in devices if d["online"])
             payload = {
                 "rooms": rooms,
                 "devices": devices,
                 "stats": {
                     "whole": f"{online_n}/{len(devices)} 在线" if devices else "PVnodata",
-                    "devices": str(len(devices)) if devices else "PVnodata",
+                    "devices": str(len(devices)) if devices else "0",
                     "security": str(self.store.setting_get("security_level", "PVnodata")),
-                    "events": str(len(self.store.events(100))) if devices else "PVnodata",
+                    "events": str(len(events)) if devices else "0",
+                    "offline": str(sum(1 for d in devices if not d["online"])),
                 },
+                "events": events,
             }
             injection = "<script>window.__LINGOS_LIVE__ = " + json.dumps(payload, ensure_ascii=False) + ";</script>"
             html = html.replace("</head>", injection + "</head>")
