@@ -275,3 +275,10 @@ python3 services/lingos_web/server.py --root /tmp/lingos-test --web webdesk --po
 4. **C token 来源**：`/LINGOS/state/tokens.json` 里已经有的 API token，还是要 Web 首次配对生成？
 
 我的建议：先 Phase 1（HTTP 命令 + 轮询 SSE + 健康/熔断），跑通后再做 C 事件广播；写操作最后开。
+
+
+## 实时数据预览（2026-11-28）
+
+- Web 新增 `GET /preview`：读取 `webdesk/preview.html`，把本机 Store 的设备/事件/安全数据以 `window.__LINGOS_LIVE__` 注入 `<head>`，页面不再依赖占位数据。
+- 需要登录会话；预览文件在 `webdesk/preview.html`，静态 `lingos-dsh-preview/index.html` 仍可离线打开作为降级。
+- 已验证 3 台真实虚拟设备（温度传感器/客厅灯/入户门锁）注入、名称/状态渲染正常；`/api/*` 不需要额外 CORS。
