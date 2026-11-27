@@ -2,7 +2,8 @@
 
 > 状态：讨论/计划阶段，尚未改代码。
 > 目标读者：先生、后续实现代理、独立审查代理。
-> 参考：DeepSeek Harness 与 dsh-superagent 的公开设计，仅借鉴架构原则；LING OS 不直接依赖 Node/Cordis 运行时。
+> 参考：DeepSeek Harness 与 dsh-superagent 的公开设计。
+> **2026-11-28 修订**：先生要求尽量直接使用两个仓库、旧 AI 删除重写；主方案改为 **DSH Python SDK 直接驱动**，不再自研 Agent Kernel。见 `LINGOS-AI引擎重构-DSH使用计划.md` 与 `LINGOS-AI引擎重构-Superagent使用计划.md`；本文件的目标、继承、禁止项仍有效。
 
 ## 1. 为什么必须重构
 
@@ -51,7 +52,7 @@ Cloud / local model       C bridge / HA / files / devices / subagents
 ### 2.3 非目标
 
 - 不把 LING OS AI 变成 GitHub Issue/PR 机器人；dsh-superagent 的 GitHub/Feishu 工作流只借鉴“票证/授权/不阻塞”原则。
-- 不在 Termux 默认引入 Node/Cordis 运行时；DSH 作为设计参考与测试基准，不作为生产硬依赖。
+- 不把 DSH Web/桌面整套 UI 塞进 LING OS；只使用 DSH SDK 运行时与工具/会话能力。
 - 不在本阶段改 C 内核、Web 认证边界或前端数据契约；只通过适配层接入。
 - 不重写技能业务本身（HA、摄像头、报警、记忆文件格式），先包进统一接口。
 
@@ -110,30 +111,28 @@ Cloud / local model       C bridge / HA / files / devices / subagents
 - **Subagent seam**：子代理是 provider，不是硬编码循环；支持 continuable/非阻塞。
 - **上下文/压缩/重试**：取消、失败尝试、压缩都作为可重放事实处理。
 
-## 7. 推荐路线：Strangler（绞杀者）而非大爆炸
+## 7. 推荐路线：直接使用 DSH SDK（2026-11-28 修订）
 
 ```text
-旧 ai_server.py（兼容壳）
+旧 ai_server.py（兼容壳 / gateway）
    ├─ 解析旧命令
-   ├─ 转成 KernelCommand
-   └─ 调用新 Kernel
-          ├─ 新会话/事件
-          ├─ 新 Provider/Tool/Policy
-          └─ 兼容适配回旧事件
+   └─ 调用 DSH Python SDK
+          ├─ dsh --profile sdk
+          ├─ DSH 会话/恢复/工具/权限
+          └─ LING OS 自定义工具 bundle
 ```
 
-- 每阶段保留旧路径可回退（feature flag）。
-- 新内核稳定一个 seam 后，旧代码才删除一段。
-- 最终 `ai_server.py` 只保留 composition root（启动、配置、传输注册）。
+- 不再自研 Kernel、会话日志、工具管线；这些直接用 DSH。
+- LING OS 只保留：Web/C/语音业务、薄 gateway、设备工具 bundle、语音与 C 桥接。
+- 旧路径保留 feature flag，影子对比通过后删除。
+- 最终 `ai_server.py` 删除；`ai_gateway.py` + 自定义 bundle 取代。
 
 ## 8. 关键决策（需先生确认）
 
-1. **运行时选择**：Python 内核（推荐，Termux 原生）还是嵌入 DSH Node 运行时？
-   - 推荐 Python：不增加 Node 依赖，直接复用现有技能/C/HA；DSH 只作设计参考。
-2. **兼容优先级**：旧 App/C 协议必须保持；Web 新协议可并行版本化。
-3. **首期范围**：先做内核 + 工具/Provider + 会话，还是先修 Web 实时预览/UI？
-   - 推荐先内核骨架与协议适配，UI 只做兼容，避免双线返工。
-4. **是否允许删旧代码**：只在对应阶段验收通过后删除；不提前删。
+1. **运行时选择（已定）**：直接使用 DSH Python SDK；LING OS 只做 gateway + 设备工具 bundle。
+2. **superagent 定位**：优先作为独立开发/运维 Agent；设备侧只借鉴授权/工单模型，不直接放进设备控制链。
+3. **兼容优先级**：旧 App/C 协议必须保持；Web 新协议可并行版本化。
+4. **删除顺序**：先建 gateway/bundle，影子对比通过后再删旧 AI；不提前删。
 
 ## 9. 参考链接
 

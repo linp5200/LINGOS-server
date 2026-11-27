@@ -1,7 +1,8 @@
 # LING OS AI 引擎重构 · 开发与审查计划
 
 > 状态：讨论/计划阶段，未改代码。
-> 配套：`LINGOS-AI引擎重构-介绍.md`、`LINGOS-AI引擎重构-计划.md`。
+> 配套：`LINGOS-AI引擎重构-介绍.md`、`LINGOS-AI引擎重构-DSH使用计划.md`、`LINGOS-AI引擎重构-Superagent使用计划.md`。
+> 2026-11-28 修订：主路线改为直接使用 DSH Python SDK；本文件的流程、测试矩阵、审查清单继续有效，下面的“P1–P6 自研 Kernel”以 DSH 计划中的阶段为准。
 
 ## 1. 角色与职责
 
@@ -198,3 +199,37 @@ docs/review-artifacts/<phase>/<reviewer>/
 2. 进入 P0：基线抓取、测试补全、Playwright preflight。
 3. P0 审查通过后进入 P1 Kernel 骨架。
 4. 每阶段完成后向先生报告：改了什么、证据、分数/未验证项、下一阶段。
+
+
+---
+
+## 12. 直接使用 DSH 后的阶段映射
+
+| 原阶段 | 直接使用 DSH 后 |
+|---|---|
+| P0 基线/审查环境 | 不变；先修 Playwright preflight，抓旧 AI 基线 |
+| P1 Kernel | 改为 **DSH SDK gateway + sdk profile**：启动/握手/会话映射/流式/取消 |
+| P2 LLM Provider | 改为 **DSH provider 配置**：DeepSeek/Ollama/OpenAI 兼容；不自研 adapter |
+| P3 Tool pipeline | 改为 **LING OS 自定义 DSH bundle**：设备/安防/C 只读工具；权限走 DSH + LING OS 二次确认 |
+| P4 Session | 改为 **DSH JSONL 会话/恢复**；LING OS gateway 只做映射 |
+| P5 Subagents | 改为 **DSH subagent provider**；默认非阻塞 |
+| P6 Context/Memory/Skills | 改为 **DSH skills/context + LING OS 记忆工具**；旧 context 逐步删 |
+| P7 Transport | 保留 LING OS Web/C/语音；gateway 做协议翻译 |
+| P8 删除单体 | 删除旧 `ai_server.py` 循环/provider/tool/子代理；保留语音/C 桥接 |
+
+### 新增验收（DSH 路线）
+
+- `deepseek-harness-sdk` 能启动本地 `dsh --profile sdk` 并完成一轮对话。
+- 同一 `session_id` 重启后能继续。
+- 自定义 LING OS 工具只读/写确认/拒绝/审计可测。
+- 旧 `/api/chat`、旧 App/C 命令兼容。
+- DSH 进程崩溃/超时/断网可恢复，不伪造成功。
+- DSH home 0700、会话 0600、无 token 泄漏。
+- superagent 在独立 home 运行，不接触设备凭证。
+
+### 当前阻塞/待确认
+
+1. DSH 版本：本地 `0.2.1-alpha.1`，superagent 要求 `^0.2.1-alpha.2`；需升级/锁定。
+2. Python SDK 依赖 `pydantic`，runtime wheel 需构建/安装到 Termux。
+3. 自定义 bundle 的构建链（pnpm/tsdown）需固定产物。
+4. 是否保留旧语音 8088 为独立服务（建议保留）。
