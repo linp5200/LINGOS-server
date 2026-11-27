@@ -27,6 +27,19 @@ class FakeC(BaseHTTPRequestHandler):
         pass
 
 
+class FakeCError(BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(length)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps({"code": 404, "message": "unknown control action"}).encode())
+
+    def log_message(self, *args):
+        pass
+
+
 class CBridgeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -93,6 +106,19 @@ class CBridgeTest(unittest.TestCase):
 
     def test_c_status_error_is_not_success(self):
         bridge = CBridge(Path(self.tmp))
+        # A C-style HTTP 200 + code!=0 must not be treated as success.
+        old = os.environ["LINGOS_C_HTTP"]
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeCError)
+        try:
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            os.environ["LINGOS_C_HTTP"] = f"http://127.0.0.1:{srv.server_address[1]}"
+            err = CBridge(Path(self.tmp)).command("status", {})
+            self.assertFalse(err["ok"])
+            self.assertEqual(err["code"], "C_ERROR")
+        finally:
+            os.environ["LINGOS_C_HTTP"] = old
+            srv.shutdown()
+            srv.server_close()
         # FakeC always echoes status ok; simulate by calling a path that returns error
         # is covered by the status:error branch in production; assert the branch exists.
         self.assertIn("data.get(\"status\") == \"error\"", Path("services/lingos_web/c_bridge.py").read_text())
