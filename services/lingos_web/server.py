@@ -790,6 +790,56 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"username": usr["username"], "role": usr["role"]})
             return
+        if path in ("/preview", "/preview.html"):
+            if not self._require():
+                return
+            try:
+                html = (self.web_dir / "preview.html").read_text(encoding="utf-8")
+            except Exception as e:
+                self._json(500, {"error": "preview unavailable", "detail": str(e)[:200]})
+                return
+            type_labels = {"light": "灯光", "lock": "门锁", "camera": "摄像头", "sensor": "传感器"}
+            rooms = ["全部"]
+            devices = []
+            for d in self.store.devices():
+                state = d.get("state") or {}
+                label = type_labels.get(d.get("type"), "设备")
+                if label not in rooms:
+                    rooms.append(label)
+                online = bool(d.get("online"))
+                metric = ""
+                for key in ("brightness", "temperature", "humidity", "battery", "locked", "smoke", "stream"):
+                    if key in state:
+                        metric = str(state[key])
+                        break
+                icon = {"light": "light", "lock": "lock", "camera": "camera", "sensor": "sensor"}.get(d.get("type"), "sensor")
+                devices.append({
+                    "i": icon, "on": bool(state.get("on") or state.get("locked") or state.get("stream")),
+                    "room": label, "name": str(d.get("name") or "设备")[:64],
+                    "online": online, "stateLabel": "在线" if online else "离线",
+                    "metric": metric[:32] or "PVnodata",
+                })
+            online_n = sum(1 for d in devices if d["online"])
+            payload = {
+                "rooms": rooms,
+                "devices": devices,
+                "stats": {
+                    "whole": f"{online_n}/{len(devices)} 在线" if devices else "PVnodata",
+                    "devices": str(len(devices)) if devices else "PVnodata",
+                    "security": str(self.store.setting_get("security_level", "PVnodata")),
+                    "events": str(len(self.store.events(100))) if devices else "PVnodata",
+                },
+            }
+            injection = "<script>window.__LINGOS_LIVE__ = " + json.dumps(payload, ensure_ascii=False) + ";</script>"
+            html = html.replace("</head>", injection + "</head>")
+            raw = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         if path == "/api/apps":
             self._json(200, {"apps": [
                 {"id": "home", "name": "概览", "icon": "home"},
