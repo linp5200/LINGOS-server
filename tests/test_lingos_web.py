@@ -20,6 +20,7 @@ class WebTest(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp(prefix="lingos-web-test-")
         cls.store = server.Store(Path(cls.tmp))
         server.Handler.store = cls.store
+        server.Handler.c_bridge = server.CBridge(Path(cls.tmp))
         server.Handler.manager = server.DeviceManager(cls.store)
         server.Handler.web_dir = HERE / "webdesk"
         server.Handler.lan = False

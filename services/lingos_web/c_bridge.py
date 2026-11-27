@@ -8,24 +8,39 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import socket
 import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 from pathlib import Path
 
-READ_ONLY_PREFIXES = (
-    "system.status", "system.metrics", "system.health",
-    "health.", "core.status", "device.list", "devices.list",
-    "ai.status", "skills.list", "skills.categories", "fs.info",
-)
-MAX_BODY = 64 * 1024
+# Exact command set; C /api/control only. No prefix matching: a suffix must never
+# inherit read-only privileges.
+READ_ONLY_COMMANDS = frozenset({
+    "status", "perm.list", "fs.info", "system.status", "system.metrics",
+    "ai.status", "security.perm_list", "system.metrics.full",
+    "skills.list", "skill.list", "skills.categories", "skill.categories",
+    "skills.search", "skill.search",
+})
+ALLOWED_ARG_KEYS = {}
+MAX_BODY = 8 * 1024  # matches C http_server request buffer
+MAX_RESPONSE = 256 * 1024
 
 
 def _env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or default).strip()
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = build_opener(ProxyHandler({}), _NoRedirect())
 
 
 class CBridge:
@@ -34,7 +49,11 @@ class CBridge:
         self.enabled = _env("LINGOS_C_ENABLED", "1") not in ("0", "false", "off")
         self.http = _env("LINGOS_C_HTTP", "http://127.0.0.1:18080").rstrip("/")
         self.token = _env("LINGOS_C_TOKEN", "")
-        self.timeout = float(_env("LINGOS_C_TIMEOUT", "5") or 5)
+        try:
+            self.timeout = max(1.0, min(30.0, float(_env("LINGOS_C_TIMEOUT", "5") or 5)))
+        except ValueError:
+            self.timeout = 5.0
+        self.url_error = self._validate_url()
         self.pair_file = self.root / "state" / "c_bridge_pairings.json"
         self.paired = None
         self.last_error = ""
@@ -43,6 +62,22 @@ class CBridge:
         self.pair_info = None
         if self.enabled:
             self.pair_info = self._pair()
+
+    def _validate_url(self) -> str:
+        u = urllib.parse.urlsplit(self.http)
+        if u.scheme not in ("http", "https"):
+            return "LINGOS_C_HTTP 只允许 http/https"
+        if not u.hostname:
+            return "LINGOS_C_HTTP 缺少主机"
+        if u.username or u.password:
+            return "LINGOS_C_HTTP 不允许 userinfo"
+        host = u.hostname.lower()
+        loopback = host in ("127.0.0.1", "::1", "localhost")
+        if not loopback and _env("LINGOS_C_ALLOW_REMOTE", "0") != "1":
+            return "远程 C 未允许：设置 LINGOS_C_ALLOW_REMOTE=1 并确认使用 HTTPS"
+        if not loopback and u.scheme != "https":
+            return "远程 C 必须使用 HTTPS"
+        return ""
 
     # ---------- pairing ----------
     def _read_pairs(self) -> list[dict]:
@@ -130,54 +165,65 @@ class CBridge:
         if not self.token:
             self.last_state = "unpaired"
             return {"state": "unpaired", "reason": "no C token configured"}
-        ok, reason = self._tcp_ok()
         self.last_check = int(time.time())
-        if not ok:
-            self.last_state = "offline"
-            self.last_error = reason
-            return {"state": "offline", "reason": reason, "checked_at": self.last_check}
-        self.last_state = "connected"
-        self.last_error = ""
-        return {
-            "state": "connected",
-            "http": self.http,
-            "device_id": (self.paired or {}).get("device_id"),
-            "checked_at": self.last_check,
-        }
+        # Probe with a real, authenticated control command; TCP-only checks let any
+        # local process squatting on 18080 masquerade as C.
+        probe = self.command("status", {})
+        if probe.get("ok") is True:
+            self.last_state = "connected"
+            self.last_error = ""
+            return {
+                "state": "connected",
+                "http": self.http,
+                "device_id": (self.paired or {}).get("device_id"),
+                "checked_at": self.last_check,
+            }
+        self.last_state = "offline"
+        self.last_error = str(probe.get("message") or "")
+        return {"state": "offline", "reason": self.last_error, "checked_at": self.last_check}
 
     # ---------- commands ----------
     def is_read_only(self, cmd: str) -> bool:
-        return any(cmd == p or cmd.startswith(p) for p in READ_ONLY_PREFIXES)
+        return cmd in READ_ONLY_COMMANDS
 
     def command(self, cmd: str, args: dict | None = None, confirmed: bool = False) -> dict:
         if not self.enabled:
             return {"ok": False, "code": "C_DISABLED", "message": "C bridge disabled"}
+        if self.url_error:
+            return {"ok": False, "code": "C_CONFIG", "message": self.url_error, "retryable": False}
         if not self.token:
             return {"ok": False, "code": "C_UNPAIRED", "message": "C 未配对", "retryable": False}
-        if not isinstance(cmd, str) or not cmd or len(cmd) > 128:
+        if not isinstance(cmd, str) or not cmd or len(cmd) > 128 or not re.fullmatch(r"[A-Za-z0-9._-]+", cmd):
             return {"ok": False, "code": "BAD_REQUEST", "message": "invalid cmd"}
         if not self.is_read_only(cmd):
             if not confirmed:
                 return {"ok": False, "code": "CONFIRM_REQUIRED", "message": "该命令需要确认", "retryable": False}
             # Phase 1 deliberately keeps writes disabled even after confirmation.
             return {"ok": False, "code": "C_WRITE_DISABLED", "message": "写命令尚未开放（Phase 1 只读）"}
-        body = json.dumps({"cmd": cmd, "args": args or {}}, ensure_ascii=False).encode("utf-8")
+        if args not in (None, {}):
+            return {"ok": False, "code": "BAD_ARGS", "message": "Phase 1 只允许空 args"}
+        body = json.dumps({"command": cmd, "args": {}}, ensure_ascii=False).encode("utf-8")
         if len(body) > MAX_BODY:
             return {"ok": False, "code": "BAD_REQUEST", "message": "body too large"}
         req = urllib.request.Request(
-            self.http + "/api/cmd", data=body, method="POST",
+            self.http + "/api/control", data=body, method="POST",
             headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.token},
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read()
+            with _OPENER.open(req, timeout=self.timeout) as resp:
+                raw = resp.read(MAX_RESPONSE + 1)
                 code = resp.status
+            if len(raw) > MAX_RESPONSE:
+                return {"ok": False, "code": "C_BAD_RESPONSE", "message": "C 响应过大"}
             try:
                 data = json.loads(raw.decode("utf-8", "replace"))
             except Exception:
                 return {"ok": False, "code": "C_BAD_RESPONSE", "message": "C 返回非 JSON", "http": code}
             if code >= 400:
                 return {"ok": False, "code": "C_ERROR", "message": "C 返回错误", "http": code, "data": data}
+            if isinstance(data, dict) and (data.get("status") == "error" or data.get("ok") is False or
+                                           (isinstance(data.get("code"), int) and data.get("code") != 0)):
+                return {"ok": False, "code": "C_ERROR", "message": "C 命令失败", "http": code, "data": data, "retryable": False}
             return {"ok": True, "data": data, "http": code, "source": "http"}
         except urllib.error.HTTPError as exc:
             detail = ""

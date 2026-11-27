@@ -926,7 +926,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"events": self.store.events()})
             return
         if path == "/api/c/health":
-            if not self._require():
+            if not self._require("admin"):
                 return
             self._json(200, self.c_bridge.health())
             return
@@ -1254,43 +1254,30 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(503, {"ok": False, "code": code, "message": res.get("message"), "detail": res.get("detail", ""), "retryable": bool(res.get("retryable"))})
             return
         if path == "/api/cmd":
-            # 系统命令面只给管理员：普通 user 不能打 C 内核命令（system.update/plugin.load 等）
+            # Legacy route: enforce the same Phase 1 allowlist/confirmation as /api/c/cmd.
             _u = self._require()
             if not _u:
                 return
             if _u["role"] != "admin":
                 self._json(403, {"error": "admin required"})
                 return
-            # 通道 1：HTTP 18080（设计主通道）；通道 2：/run/daemon.sock（lingosctl 同协议）。
-            backend = os.environ.get("LINGOS_BACKEND_HTTP", "http://127.0.0.1:18080").rstrip("/")
             cmd = str(body.get("cmd") or "")
             args = body.get("args") or {}
-            detail = ""
-            try:
-                data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-                req = urllib.request.Request(backend + "/api/cmd", data=data, method="POST",
-                                             headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=20) as rr:
-                    raw = rr.read()
-                    code = rr.status
-                bad = (b"Invalid JSON" in raw) or (b"empty body" in raw)
-                if code == 200 and raw and not bad:
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.send_header("Content-Length", str(len(raw)))
-                    self.end_headers()
-                    self.wfile.write(raw)
-                    return
-                detail = "HTTP %s%s" % (code, "（body 未传到 AI）" if bad else "")
-            except Exception as e:
-                detail = str(e)
-            if cmd:
-                r = self._daemon_call(cmd, args)
-                if r.get("code") != "daemon_unavailable":
-                    self._json(200, r)
-                    return
-                detail += "；daemon.sock: " + str(r.get("msg"))
-            self._json(502, {"error": "backend unavailable", "detail": detail})
+            if not isinstance(args, dict):
+                self._json(400, {"error": "args must be object"})
+                return
+            if not self.c_bridge.is_read_only(cmd):
+                self._json(403, {"ok": False, "code": "C_WRITE_DISABLED", "message": "Phase 1 只读，写命令未开放"})
+                return
+            res = self.c_bridge.command(cmd, args, confirmed=False)
+            code = res.get("code", "")
+            if res.get("ok") is True:
+                self._json(200, {"ok": True, "data": res.get("data"), "source": res.get("source", "http")})
+                return
+            if code in ("C_UNAVAILABLE", "C_UNPAIRED", "C_DISABLED", "C_CONFIG"):
+                self._json(502, {"error": "backend unavailable", "code": code, "detail": res.get("message", "")})
+                return
+            self._json(400, {"ok": False, "code": code, "message": res.get("message")})
             return
         if path == "/api/devices":
             if usr["role"] != "admin":
