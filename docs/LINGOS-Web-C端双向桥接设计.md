@@ -77,14 +77,14 @@ Content-Type: application/json
 
 要求：
 - 仅 admin；普通用户 403。
-- 命令白名单：Phase 1 只开放只读 `*.status / *.list / health.*`；写操作后续加确认。
-- body ≤ 64KB；命令名/参数长度校验；不允许拼接 shell。
+- 命令白名单：Phase 1 精确 14 条（status/perm.list/fs.info/system.status/system.metrics/ai.status/security.perm_list/system.metrics.full/skills.*/skill.*）；写操作后续加确认。
+- body ≤ 8KB（与 C http_server 缓冲一致）；命令名/参数长度校验；Phase 1 只允许空 args；不允许拼接 shell。
 - `request_id` 由 Web 生成，5 分钟内去重，防重复点击。
 
 ### 4.2 服务端到 C
 
 ```http
-POST {LINGOS_C_HTTP}/api/cmd
+POST {LINGOS_C_HTTP}/api/control
 Authorization: Bearer {LINGOS_C_TOKEN}（按 C 实际鉴权方式）
 Content-Type: application/json
 ```

@@ -1248,7 +1248,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True, "data": res.get("data"), "source": res.get("source", "http"), "request_id": rid})
             elif code == "CONFIRM_REQUIRED":
                 self._json(409, {"ok": False, "code": code, "message": res.get("message"), "confirm_required": True})
-            elif code in ("C_UNPAIRED", "C_DISABLED", "C_WRITE_DISABLED", "BAD_REQUEST"):
+            elif code in ("C_UNPAIRED", "C_DISABLED", "C_WRITE_DISABLED", "BAD_REQUEST", "BAD_ARGS", "C_CONFIG"):
                 self._json(400, {"ok": False, "code": code, "message": res.get("message")})
             else:
                 self._json(503, {"ok": False, "code": code, "message": res.get("message"), "detail": res.get("detail", ""), "retryable": bool(res.get("retryable"))})
@@ -1267,9 +1267,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "args must be object"})
                 return
             if not self.c_bridge.is_read_only(cmd):
-                self._json(403, {"ok": False, "code": "C_WRITE_DISABLED", "message": "Phase 1 只读，写命令未开放"})
+                self.store.event("c_cmd", f"{_u['username']} {cmd[:80]} DENIED_NOT_WHITELISTED")
+                self._json(403, {"ok": False, "code": "C_WRITE_DISABLED", "message": "该命令不在 Phase 1 只读白名单"})
                 return
             res = self.c_bridge.command(cmd, args, confirmed=False)
+            self.store.event("c_cmd", f"{_u['username']} {cmd[:80]} {res.get('code', '') or 'ok'}")
             code = res.get("code", "")
             if res.get("ok") is True:
                 self._json(200, {"ok": True, "data": res.get("data"), "source": res.get("source", "http")})

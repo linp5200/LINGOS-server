@@ -83,6 +83,14 @@ class CBridgeTest(unittest.TestCase):
         bad = bridge.command("system.status", {"path": "/etc/passwd"})
         self.assertEqual(bad["code"], "BAD_ARGS")
 
+    def test_token_falls_back_to_state_mirror(self):
+        state = Path(self.tmp) / "state"
+        state.mkdir(parents=True)
+        (state / "tokens.json").write_text(json.dumps([{"token": "state-token", "revoked": 0, "expires_at": 9999999999}]))
+        os.environ.pop("LINGOS_C_TOKEN", None)
+        bridge = CBridge(Path(self.tmp))
+        self.assertTrue(bridge.command("status", {})["ok"])
+
     def test_c_status_error_is_not_success(self):
         bridge = CBridge(Path(self.tmp))
         # FakeC always echoes status ok; simulate by calling a path that returns error

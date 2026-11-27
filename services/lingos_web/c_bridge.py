@@ -49,6 +49,7 @@ class CBridge:
         self.enabled = _env("LINGOS_C_ENABLED", "1") not in ("0", "false", "off")
         self.http = _env("LINGOS_C_HTTP", "http://127.0.0.1:18080").rstrip("/")
         self.token = _env("LINGOS_C_TOKEN", "")
+        self.token_source = "env" if self.token else ""
         try:
             self.timeout = max(1.0, min(30.0, float(_env("LINGOS_C_TIMEOUT", "5") or 5)))
         except ValueError:
@@ -59,9 +60,34 @@ class CBridge:
         self.last_error = ""
         self.last_check = 0.0
         self.last_state = "unpaired" if not self.token else "offline"
+        if not self.token:
+            self.token = self._token_from_state()
+            self.token_source = "state" if self.token else ""
         self.pair_info = None
         if self.enabled:
             self.pair_info = self._pair()
+
+    def _token_from_state(self) -> str:
+        """Default installs run C loopback without LINGOS_C_TOKEN; reuse the
+        Web token mirror that is already created by /api/token. Never log it."""
+        try:
+            path = Path(os.environ.get("LINGOS_TOKENS_FILE", str(self.root / "state" / "tokens.json")))
+            rows = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(rows, list):
+                return ""
+            now = time.time()
+            for row in reversed(rows):
+                if not isinstance(row, dict) or row.get("revoked"):
+                    continue
+                exp = row.get("expires_at")
+                if exp is not None and float(exp) < now:
+                    continue
+                token = row.get("token")
+                if isinstance(token, str) and token:
+                    return token
+        except Exception:
+            pass
+        return ""
 
     def _validate_url(self) -> str:
         u = urllib.parse.urlsplit(self.http)
