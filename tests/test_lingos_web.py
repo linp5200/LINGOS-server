@@ -165,6 +165,40 @@ class WebTest(unittest.TestCase):
         conn.close()
         return st, body
 
+    def test_14b_dsh_turn_owner_and_async(self):
+        class FakeGw:
+            enabled = True
+            def chat(self, text, session_id):
+                return {"ok": True, "reply": "async-ok", "session_id": session_id}
+
+        old = getattr(server.Handler, "dsh_gateway", None)
+        try:
+            server.Handler.dsh_gateway = FakeGw()
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            admin_cookie = WebTest.cookie
+            if self.store.verify_user("carol", "carolpass123") is None:
+                self.store.create_user("carol", "carolpass123", "user")
+            st, raw = self.req("POST", "/api/chat", {"text": "hi", "async": True})
+            self.assertEqual(st, 202)
+            tid = json.loads(raw).get("turn_id")
+            self.assertTrue(tid)
+            for _ in range(20):
+                st, raw = self.req("GET", "/api/dsh/turn?id=" + tid)
+                body = json.loads(raw) if raw else {}
+                if st == 200 and body.get("state") == "done":
+                    break
+                import time
+                time.sleep(0.05)
+            self.assertEqual(st, 200)
+            self.assertTrue(body.get("result", {}).get("ok"))
+            # another user may not read the turn id
+            self.req("POST", "/api/login", {"username": "carol", "password": "carolpass123"})
+            st, _ = self.req("GET", "/api/dsh/turn?id=" + tid)
+            self.assertIn(st, (403, 404))
+            WebTest.cookie = admin_cookie
+        finally:
+            server.Handler.dsh_gateway = old
+
     def test_14_restore_backup(self):
         st, _ = self.req("POST", "/api/fs/write", {"path": "/restore.txt", "content": "before"})
         self.assertEqual(st, 200)

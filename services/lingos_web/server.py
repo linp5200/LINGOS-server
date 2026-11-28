@@ -1015,7 +1015,7 @@ class Handler(BaseHTTPRequestHandler):
             from urllib.parse import parse_qs
             tid = (parse_qs(urllib.parse.urlsplit(self.path).query).get("id") or [""])[0]
             item = Handler.dsh_turns.get(tid)
-            if not item or (item.get("username") not in (None, usr["username"]) and usr.get("role") != "admin"):
+            if not item or item.get("username") != usr["username"]:
                 self._json(404, {"error": "turn not found"})
                 return
             self._json(200, item)
