@@ -158,15 +158,21 @@ def call_tool(name: str, args: dict | None) -> dict:
     raise ValueError(f"unknown tool: {name}")
 
 
+KNOWN_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2026-07-28"}
+
+
 def handle(message: dict) -> dict | None:
     method = message.get("method")
+    has_id = "id" in message
     request_id = message.get("id")
-    if request_id is None:
+    if not has_id:
         return None  # notifications need no response
     try:
         if method == "initialize":
+            requested = ((message.get("params") or {}).get("protocolVersion") or "")
+            negotiated = requested if requested in KNOWN_PROTOCOLS else PROTOCOL_VERSION
             return {"jsonrpc": "2.0", "id": request_id, "result": {
-                "protocolVersion": PROTOCOL_VERSION,
+                "protocolVersion": negotiated,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             }}
@@ -195,12 +201,28 @@ def main() -> int:
         line = line.strip()
         if not line:
             continue
+        if len(line) > 1024 * 1024:
+            print(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "request too large"}}), flush=True)
+            continue
         try:
             message = json.loads(line)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             print(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}), flush=True)
             continue
+        if isinstance(message, list):
+            responses = []
+            for item in message:
+                if isinstance(item, dict):
+                    response = handle(item)
+                    if response is not None:
+                        responses.append(response)
+                else:
+                    responses.append({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}})
+            if responses:
+                print(json.dumps(responses, ensure_ascii=False), flush=True)
+            continue
         if not isinstance(message, dict):
+            print(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}}), flush=True)
             continue
         response = handle(message)
         if response is not None:

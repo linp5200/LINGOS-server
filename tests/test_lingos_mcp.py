@@ -21,6 +21,13 @@ class McpTest(unittest.TestCase):
         self.assertIn("lingos_c_status", names)
         self.assertIn("lingos_health", names)
 
+    def test_protocol_version_and_null_id(self):
+        out = mod.handle({"jsonrpc": "2.0", "id": 9, "method": "initialize",
+                          "params": {"protocolVersion": "2025-03-26"}})
+        self.assertEqual(out["result"]["protocolVersion"], "2025-03-26")
+        out = mod.handle({"jsonrpc": "2.0", "id": None, "method": "ping"})
+        self.assertEqual(out["id"], None)
+
     def test_unknown_method(self):
         out = mod.handle({"jsonrpc": "2.0", "id": 3, "method": "nope"})
         self.assertEqual(out["error"]["code"], -32601)
