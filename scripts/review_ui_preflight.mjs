@@ -146,6 +146,7 @@ try {
       })
       await page.goto(urlOf(input), { waitUntil: 'load', timeout: 30000 })
       await page.waitForSelector('#content, .page, main', { timeout: 10000 }).catch((error) => { errors.push(`readiness ${theme}/${viewport.name}: ${String(error?.message || error)}`) })
+      await page.waitForFunction(() => document.body.innerText.trim().length > 20, { timeout: 10000 }).catch((error) => { errors.push(`content ${theme}/${viewport.name}: ${String(error?.message || error)}`) })
       await page.evaluate((nextTheme) => {
         document.documentElement.dataset.theme = nextTheme
         try { localStorage.setItem('lo-dsh-theme', nextTheme) } catch {}

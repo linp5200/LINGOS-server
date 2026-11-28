@@ -195,7 +195,15 @@ class WebTest(unittest.TestCase):
             self.req("POST", "/api/login", {"username": "carol", "password": "carolpass123"})
             st, _ = self.req("GET", "/api/dsh/turn?id=" + tid)
             self.assertIn(st, (403, 404))
+            # admin reading another user's turn must be 404; expired running -> done
             WebTest.cookie = admin_cookie
+            server.Handler.dsh_turns["foreign"] = {"state": "running", "username": "carol", "created": 0}
+            st, _ = self.req("GET", "/api/dsh/turn?id=foreign")
+            self.assertEqual(st, 404)
+            server.Handler.dsh_turns["expired"] = {"state": "running", "username": "admin", "created": 0}
+            st, raw = self.req("GET", "/api/dsh/turn?id=expired")
+            self.assertEqual(st, 200)
+            self.assertEqual(json.loads(raw).get("state"), "done")
         finally:
             server.Handler.dsh_gateway = old
 

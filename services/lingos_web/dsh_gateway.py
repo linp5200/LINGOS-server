@@ -41,7 +41,9 @@ class DshGateway:
         self.timeout = _float("LINGOS_DSH_TIMEOUT", 90.0, 10.0, 1800.0)
         self.start_timeout = _float("LINGOS_DSH_START_TIMEOUT", 180.0, 30.0, 600.0)
         self.turn_budget = _float("LINGOS_DSH_TURN_BUDGET", 240.0, 30.0, 1800.0)
+        self.hard_factor = _float("LINGOS_DSH_HARD_FACTOR", 2.0, 1.5, 4.0)
         if self.turn_budget < self.timeout + 30.0:
+            sys.stderr.write("LINGOS_DSH_TURN_BUDGET too small; using timeout + 30s\n")
             self.turn_budget = self.timeout + 30.0
         self._factory = harness_factory
         self._harness = None
@@ -150,7 +152,7 @@ class DshGateway:
             watchdog = threading.Timer(self.turn_budget, self._abort_runtime, args=(generation, session_id))
             watchdog.daemon = True
             watchdog.start()
-            hard_watchdog = threading.Timer(self.turn_budget * 2.0, self._abort_runtime, args=(generation, None))
+            hard_watchdog = threading.Timer(self.turn_budget * self.hard_factor, self._abort_runtime, args=(generation, None))
             hard_watchdog.daemon = True
             hard_watchdog.start()
             timed_out = False
@@ -190,6 +192,9 @@ class DshGateway:
             return {"ok": False, "code": "DSH_ERROR", "message": self._last_error, "retryable": True}
         finally:
             lock.release()
+            with self._lock:
+                if not lock.locked() and self._session_locks.get(session_id) is lock:
+                    self._session_locks.pop(session_id, None)
 
     def _abort_runtime(self, generation: int | None = None, session_id: str | None = None) -> None:
         """Close the shared runtime; unblocks a stuck Session.run with TransportClosedError.
