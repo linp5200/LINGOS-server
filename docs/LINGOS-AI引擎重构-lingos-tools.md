@@ -16,6 +16,7 @@
 ```bash
 export LINGOS_WEB_URL=http://127.0.0.1:8080
 export LINGOS_MCP_TOKEN=<专用只读 MCP token>
+# Web 服务进程也必须注入同一个 LINGOS_MCP_TOKEN，否则 /api/mcp/* 返回 503
 python3 services/lingos_mcp/server.py
 ```
 
@@ -47,3 +48,13 @@ MCP 客户端发送 newline-delimited JSON-RPC：
 - DSH profile 的 MCP 挂载 patch（需按当前 DSH 版本配置）。
 - 写工具/设备控制/确认。
 - 多用户 token 归属与审计。
+
+## DSH profile 挂载（需要额外包）
+
+`deploy/dsh/lingos-mcp.patch.yml` 示例如下；但当前 DSH `sdk-minimal`/`sdk` 的默认 profile 只带 `dsh-mcp-resources`，**未带 `@deepseek-ai/dsh-mcp-client`**。挂载前需要先把该包加入目标 profile 的依赖（`dsh plugin --profile sdk add @deepseek-ai/dsh-mcp-client` 或等价 bundle），否则 patch 虽能通过 `--dump-config`，工具不会出现在模型请求中。
+
+已验证：
+
+- `pnpm dsh --profile sdk-minimal --patch ... --dump-config` 能解析 `mcp-lingos` 行。
+- 在 SDK 启动中加载该 patch 不崩，但因缺少 mcp-client 包，`request/header.config.tools` 未出现 `mcp__lingos__*`。
+- 这不是 MCP server 的问题；补包后需重跑 `request/header` 断言。
