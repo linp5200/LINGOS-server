@@ -36,14 +36,15 @@ class DshGateway:
         self.profile = os.environ.get("LINGOS_DSH_PROFILE", "sdk-minimal")
         self.provider = os.environ.get("LINGOS_DSH_PROVIDER", "deepseek-official")
         self.model = os.environ.get("LINGOS_DSH_MODEL", "deepseek-v4-flash")
-        self.timeout = _float("LINGOS_DSH_TIMEOUT", 300.0, 30.0, 1800.0)
-        self.start_timeout = _float("LINGOS_DSH_START_TIMEOUT", 180.0, 30.0, 600.0)
+        self.timeout = _float("LINGOS_DSH_TIMEOUT", 90.0, 10.0, 1800.0)
+        self.start_timeout = _float("LINGOS_DSH_START_TIMEOUT", 90.0, 10.0, 600.0)
         self._factory = harness_factory
         self._harness = None
         self._lock = threading.RLock()
         self._session_locks: Dict[str, threading.Lock] = {}
         self._last_error = ""
         self._started_at = 0.0
+        self._fail_until = 0.0
 
     # ---------- lifecycle ----------
     def _load_sdk(self):
@@ -68,6 +69,8 @@ class DshGateway:
         with self._lock:
             if self._harness is not None:
                 return True
+            if time.time() < self._fail_until:
+                return False
             try:
                 factory = self._load_sdk()
                 self._harness = factory(
@@ -83,15 +86,29 @@ class DshGateway:
                 self._harness.start()
                 self._started_at = time.time()
                 self._last_error = ""
+                self._fail_until = 0.0
                 return True
             except Exception as exc:  # noqa: BLE001
+                if self._harness is not None:
+                    try:
+                        self._harness.close()
+                    except Exception:
+                        pass
                 self._harness = None
                 self._last_error = f"{type(exc).__name__}: {exc}"[:500]
+                self._fail_until = time.time() + 10.0
                 return False
 
     def health(self) -> dict:
+        stale = False
+        if self._harness is not None:
+            try:
+                proc = getattr(getattr(self._harness, "client", None), "_proc", None)
+                stale = proc is not None and proc.poll() is not None
+            except Exception:
+                stale = True
         return {
-            "state": "connected" if self._harness is not None else ("disabled" if not self.enabled else "idle"),
+            "state": "stale" if stale else ("connected" if self._harness is not None else ("disabled" if not self.enabled else "idle")),
             "enabled": self.enabled,
             "profile": self.profile,
             "started_at": self._started_at,
@@ -111,7 +128,7 @@ class DshGateway:
         try:
             result = self._harness.run(text, session_id=session_id)
             reason = result.finish_reason
-            if reason == "error":
+            if reason != "completed":
                 err = _last_error_event(result.events)
                 return {
                     "ok": False,
@@ -129,6 +146,12 @@ class DshGateway:
             }
         except Exception as exc:  # noqa: BLE001
             self._last_error = f"{type(exc).__name__}: {exc}"[:500]
+            try:
+                if self._harness is not None:
+                    self._harness.close()
+            except Exception:
+                pass
+            self._harness = None
             return {"ok": False, "code": "DSH_ERROR", "message": self._last_error, "retryable": True}
         finally:
             lock.release()

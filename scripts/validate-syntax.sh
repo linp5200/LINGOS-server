@@ -56,6 +56,11 @@ if [ -f tests/test_c_bridge.py ]; then
 else
     note "无 c_bridge 单测"
 fi
+if [ -f tests/test_dsh_gateway.py ]; then
+    python3 tests/test_dsh_gateway.py 2>/tmp/syntax.err || { bad "dsh_gateway 单测"; cat /tmp/syntax.err; }
+else
+    note "无 dsh_gateway 单测"
+fi
 
 note "== Desktop Entry =="
 while IFS= read -r f; do

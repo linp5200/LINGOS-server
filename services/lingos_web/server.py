@@ -998,6 +998,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._require("admin"):
                 return
             self._json(200, self.c_bridge.health())
+            return
         if path == "/api/dsh/health":
             if not self._require("admin"):
                 return
@@ -2242,6 +2243,13 @@ def main() -> int:
         httpd.serve_forever()
     except KeyboardInterrupt:
         log("stopping")
+    finally:
+        gw = getattr(Handler, "dsh_gateway", None)
+        if gw is not None:
+            try:
+                gw.close()
+            except Exception:
+                pass
     return 0
 
 

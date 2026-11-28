@@ -24,3 +24,5 @@ jobs:
         run: python3 tests/test_lingos_web.py
       - name: C 桥接测试
         run: python3 tests/test_c_bridge.py
+      - name: DSH Gateway 测试
+        run: python3 tests/test_dsh_gateway.py
