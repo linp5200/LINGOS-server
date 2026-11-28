@@ -30,5 +30,7 @@ jobs:
         run: python3 tests/test_server_import.py
       - name: MCP 工具测试
         run: python3 tests/test_lingos_mcp.py
+      - name: MCP stdio 契约
+        run: python3 tests/test_lingos_mcp_contract.py
       - name: 快照/恢复测试
         run: python3 tests/test_lingos_snapshot.py
