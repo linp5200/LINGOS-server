@@ -29,8 +29,8 @@ class McpTest(unittest.TestCase):
         try:
             out = mod.handle({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
                               "params": {"name": "lingos_devices_list", "arguments": {}}})
-            self.assertIn("error", out)
-            self.assertIn("LINGOS_MCP_TOKEN", out["error"]["message"])
+            self.assertTrue(out["result"]["isError"])
+            self.assertIn("LINGOS_MCP_TOKEN", out["result"]["content"][0]["text"])
         finally:
             if old is not None:
                 mod.os.environ["LINGOS_MCP_TOKEN"] = old

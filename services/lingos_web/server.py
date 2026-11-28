@@ -1008,11 +1008,14 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"events": self.store.events()})
             return
         if path.startswith("/api/mcp/"):
+            if not str(getattr(Handler, "mcp_token", "") or ""):
+                self._json(503, {"error": "mcp_not_configured"})
+                return
             if not self._mcp_ok():
                 self._json(401, {"error": "mcp token required"})
                 return
             if path == "/api/mcp/devices":
-                self._json(200, {"devices": self.store.devices()})
+                self._json(200, {"devices": self._mcp_devices()})
                 return
             if path == "/api/mcp/security":
                 self._json(200, self._security_state())
@@ -2232,6 +2235,28 @@ class Handler(BaseHTTPRequestHandler):
             return True, json.dumps(obj, ensure_ascii=False)[:2000]
         except Exception as e:
             return False, f"AI 服务暂未连接（{e}）。"
+
+    def _mcp_devices(self) -> list:
+        out = []
+        for d in self.store.devices():
+            item = dict(d)
+            state = dict(item.get("state") or {})
+            for key in list(state):
+                if key.lower() in ("password", "token", "secret", "authorization"):
+                    state.pop(key, None)
+                    continue
+                value = state[key]
+                if isinstance(value, str) and "://" in value and "@" in value:
+                    try:
+                        u = urllib.parse.urlsplit(value)
+                        host = u.hostname or ""
+                        port = (":" + str(u.port)) if u.port else ""
+                        state[key] = urllib.parse.urlunsplit((u.scheme, host + port, u.path, u.query, u.fragment))
+                    except Exception:
+                        state[key] = "***"
+            item["state"] = state
+            out.append(item)
+        return out
 
     def _static(self, path: str):
         if path.startswith("/api/"):

@@ -141,7 +141,13 @@ def handle(message: dict) -> dict | None:
         if method == "tools/call":
             params = message.get("params") or {}
             name = str(params.get("name") or "")
-            result = call_tool(name, params.get("arguments") or {})
+            try:
+                result = call_tool(name, params.get("arguments") or {})
+            except Exception as exc:  # noqa: BLE001
+                return {"jsonrpc": "2.0", "id": request_id, "result": {
+                    "content": [{"type": "text", "text": str(exc)[:300]}],
+                    "isError": True,
+                }}
             return {"jsonrpc": "2.0", "id": request_id, "result": result}
         return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "method not found"}}
     except Exception as exc:  # noqa: BLE001
