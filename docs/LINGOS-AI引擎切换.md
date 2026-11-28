@@ -1,6 +1,8 @@
 # LING OS AI 引擎切换
 
-默认仍是旧 `ai_server.py`（`LINGOS_AI_ENGINE=legacy`），避免未验证时切断现有对话。
+默认已切到 DSH（`LINGOS_AI_ENGINE=dsh`）；旧 `ai_server.py` 已归档到 `legacy/ai_server.py`，仅回滚时设置 `LINGOS_AI_ENGINE=legacy` 并使用已部署副本。
+
+Ollama 后端已停用；模型路由由 DSH provider 负责。
 
 切到 DSH：
 

@@ -33,10 +33,10 @@ class FakeHarness:
 
 
 class DshGatewayTest(unittest.TestCase):
-    def test_disabled_by_default(self):
+    def test_enabled_by_default(self):
         with patch.dict(os.environ, {"LINGOS_DSH_ENABLED": "0"}, clear=False):
             g = DshGateway(Path("/tmp"))
-            self.assertFalse(g.health()["enabled"])
+            self.assertTrue(g.health()["enabled"])
             self.assertEqual(g.chat("hi", "s")["code"], "DSH_UNAVAILABLE")
 
     def test_missing_bin_fails_closed(self):

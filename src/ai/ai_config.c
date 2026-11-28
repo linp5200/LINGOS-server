@@ -23,14 +23,14 @@
  * 静态配置缓存
  * ============================================================ */
 static ai_config_t g_ai_config = {
-    .backend = AI_BACKEND_OLLAMA,
+    .backend = AI_BACKEND_DEEPSEEK, /* Ollama backend retired; DSH owns model routing */
     .thinking_enabled = 1,
     .show_thinking = 1,
     .stream_style = "color",
     .socket_timeout = 60,
     .language = "en",
-    .ollama_url = "http://127.0.0.1:8080",
-    .ollama_model = "glm-4.6:cloud",
+    .ollama_url = "",
+    .ollama_model = "",
     .deepseek_api_key = "",
     .deepseek_model = "deepseek-v4-pro",
     .deepseek_base_url = "https://api.deepseek.com",

@@ -30,7 +30,7 @@ class DshGateway:
     def __init__(self, root: Path, harness_factory=None) -> None:
         self.root = Path(root)
         self.enabled = (os.environ.get("LINGOS_DSH_ENABLED", "0") == "1"
-                        or os.environ.get("LINGOS_AI_ENGINE", "legacy").lower() == "dsh")
+                        or os.environ.get("LINGOS_AI_ENGINE", "dsh").lower() == "dsh")
         self.home = os.environ.get("LINGOS_DSH_HOME", "")
         self.bin = os.environ.get("LINGOS_DSH_BIN", "")
         self.sdk_path = os.environ.get(
