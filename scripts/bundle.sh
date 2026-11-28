@@ -163,6 +163,9 @@ if [ -f "$ROOT/legacy/ai_server.py" ]; then
     mkdir -p "$DEST/python/server"
     cp -a "$ROOT/legacy/ai_server.py" "$DEST/python/server/" 2>/dev/null || true
 fi
+if [ -f "$ROOT/VERSION" ]; then
+    cp -a "$ROOT/VERSION" "$DEST/VERSION" 2>/dev/null || true
+fi
 if [ -f "$ROOT/docs/LINGOS-0.18-用户引导.md" ]; then
     cp -a "$ROOT/docs/LINGOS-0.18-用户引导.md" "$DEST/README-USER.md" 2>/dev/null || true
 fi
@@ -222,6 +225,7 @@ if [ "$DIR" != "/LINGOS" ] && [ ! -d /LINGOS ]; then
     exit 2
 fi
 ROOT="${LINGOS_ROOT:-/LINGOS}"
+if [ -f "$DIR/VERSION" ]; then export LINGOS_VERSION="$(cat "$DIR/VERSION")"; fi
 # 【0.4.3 先生裁决】数据根 = /LINGOS（config/state/data/models 全在这——沿用老配置）
 export LINGOS_VENV="$DIR/python"
 
@@ -302,6 +306,7 @@ cp -a "$DIR/start.sh" "$TARGET/start.sh" 2>/dev/null || true
 # 【0.4.4】伴随部署脚本（简便启停 + 依赖自检）
 [ -f "$DIR/check_deps.sh" ] && cp -a "$DIR/check_deps.sh" "$TARGET/" 2>/dev/null || true
 [ -f "$DIR/lingos.sh" ]     && cp -a "$DIR/lingos.sh"     "$TARGET/" 2>/dev/null || true
+[ -f "$DIR/VERSION" ] && cp -a "$DIR/VERSION" "$TARGET/version" 2>/dev/null || true
 chmod +x "$TARGET/bin/"* "$TARGET/start.sh" "$TARGET/check_deps.sh" "$TARGET/lingos.sh" 2>/dev/null || true
 # 3.5) 【0.7.0 S0-1 修复】部署 Python AI 脚本到 bin/
 #   历史缺陷：install.sh 从不复制 python/server/*.py 到 bin/ →
