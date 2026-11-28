@@ -49,12 +49,21 @@ MCP 客户端发送 newline-delimited JSON-RPC：
 - 写工具/设备控制/确认。
 - 多用户 token 归属与审计。
 
-## DSH profile 挂载（需要额外包）
+## DSH profile 挂载（已验证）
 
-`deploy/dsh/lingos-mcp.patch.yml` 示例如下；但当前 DSH `sdk-minimal`/`sdk` 的默认 profile 只带 `dsh-mcp-resources`，**未带 `@deepseek-ai/dsh-mcp-client`**。挂载前需要先把该包加入目标 profile 的依赖（`dsh plugin --profile sdk add @deepseek-ai/dsh-mcp-client` 或等价 bundle），否则 patch 虽能通过 `--dump-config`，工具不会出现在模型请求中。
+`deploy/dsh/lingos-mcp.patch.yml` 挂载 `@deepseek-ai/dsh-mcp-client`；本地 DSH 源码模式已验证工具进入模型请求：
 
-已验证：
+```text
+mcp__lingos__lingos_c_status
+mcp__lingos__lingos_devices_list
+mcp__lingos__lingos_events_recent
+mcp__lingos__lingos_security_status
+```
 
-- `pnpm dsh --profile sdk-minimal --patch ... --dump-config` 能解析 `mcp-lingos` 行。
-- 在 SDK 启动中加载该 patch 不崩，但因缺少 mcp-client 包，`request/header.config.tools` 未出现 `mcp__lingos__*`。
-- 这不是 MCP server 的问题；补包后需重跑 `request/header` 断言。
+验证方法：`sdk-minimal` + patch + `LINGOS_MCP_TOKEN`，检查 `request/header.tools`。
+
+注意：
+
+- Web 进程与 MCP 进程必须注入同一个 `LINGOS_MCP_TOKEN`；否则 `/api/mcp/*` 返回 503。
+- patch 里的 `args` 路径要替换为安装路径。
+- token 只读，不能访问 admin `/api/c/cmd`。
