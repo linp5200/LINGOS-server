@@ -175,8 +175,9 @@ class WebTest(unittest.TestCase):
             self.assertEqual(st, 401)
             self.store.add_device("cam.test", "测试摄像头", "camera", "virtual", 1, {
                 "stream": "rtsp://user:pass@192.0.2.10/live?token=secret",
-                "apiKey": "should-not-leak", "on": True,
+                "apiKey": "should-not-leak", "on": False,
             })
+            self.store.add_device("write.light", "可写灯", "light", "virtual", 1, {"on": False})
             st, raw = self.req("GET", "/api/mcp/devices", extra_headers={"Authorization": "Bearer mcp-secret"})
             self.assertEqual(st, 200)
             body = json.loads(raw)
@@ -185,7 +186,21 @@ class WebTest(unittest.TestCase):
             self.assertNotIn("user:pass", text)
             self.assertNotIn("token=secret", text)
             self.assertNotIn("apiKey", text)
+            # two-phase device request: creates pending, does not execute
+            st, raw = self.req("POST", "/api/mcp/device_request", {"device_id": "write.light", "cmd": "on", "args": {}},
+                               extra_headers={"Authorization": "Bearer mcp-secret"})
+            self.assertEqual(st, 200)
+            pending = json.loads(raw)
+            self.assertTrue(pending.get("confirm_required"))
+            self.assertFalse(self.store.get_device("write.light")["state"].get("on"))
+            if not self.store.verify_user("admin", "testpass123"):
+                self.store.create_user("admin", "testpass123", "admin")
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            st, _ = self.req("POST", "/api/mcp/approve", {"pending_id": pending["pending_id"]})
+            self.assertEqual(st, 200)
+            self.assertTrue(self.store.get_device("write.light")["state"].get("on"))
             # scoped token must not become an admin token
+            WebTest.cookie = ""
             st, _ = self.req("POST", "/api/c/cmd", {"cmd": "status", "args": {}},
                              extra_headers={"Authorization": "Bearer mcp-secret"})
             self.assertIn(st, (401, 403))
