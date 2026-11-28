@@ -193,9 +193,18 @@ class WebTest(unittest.TestCase):
             pending = json.loads(raw)
             self.assertTrue(pending.get("confirm_required"))
             self.assertFalse(self.store.get_device("write.light")["state"].get("on"))
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            st, raw = self.req("GET", "/api/mcp/pending")
+            self.assertIn("args", json.loads(raw)["pending"][0])
+            # server-side schema: a sensor write and unknown cmd are rejected
+            st, raw = self.req("POST", "/api/mcp/device_request", {"device_id": "cam.test", "cmd": "set", "args": {"nested": {"x": 1}}},
+                               extra_headers={"Authorization": "Bearer mcp-secret"})
+            self.assertNotEqual(json.loads(raw).get("ok"), True)
             if not self.store.verify_user("admin", "testpass123"):
                 self.store.create_user("admin", "testpass123", "admin")
             self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            st, _ = self.req("POST", "/api/mcp/reject", {"pending_id": "no-such"})
+            self.assertEqual(st, 404)
             st, _ = self.req("POST", "/api/mcp/approve", {"pending_id": pending["pending_id"]})
             self.assertEqual(st, 200)
             self.assertTrue(self.store.get_device("write.light")["state"].get("on"))

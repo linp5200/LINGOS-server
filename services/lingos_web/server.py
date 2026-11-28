@@ -697,15 +697,29 @@ class Handler(BaseHTTPRequestHandler):
         args = body.get("args") or {}
         if not dev_id or not cmd or not isinstance(args, dict) or len(args) > 20:
             return {"ok": False, "code": "BAD_REQUEST", "message": "device_id/cmd/args required"}
-        if self.store.get_device(dev_id) is None:
+        dev = self.store.get_device(dev_id)
+        if dev is None:
             return {"ok": False, "code": "NOT_FOUND", "message": "device not found"}
+        dtype = str(dev.get("type") or "")
+        allowed = {
+            "light": {"on", "off", "set"}, "camera": {"on", "off", "set"},
+            "lock": {"lock", "unlock"}, "switch": {"on", "off"},
+        }.get(dtype, set())
+        if cmd not in allowed:
+            return {"ok": False, "code": "BAD_CMD", "message": f"cmd not allowed for {dtype}"}
+        arg_keys = {"light": {"brightness", "color_temp"}, "camera": {"stream", "snapshot"}, "lock": set(), "switch": set()}.get(dtype, set())
+        if args and (not arg_keys or set(args) - arg_keys):
+            return {"ok": False, "code": "BAD_ARGS", "message": "args keys not allowed for device type"}
+        if any(isinstance(v, (dict, list)) for v in args.values()):
+            return {"ok": False, "code": "BAD_ARGS", "message": "nested args not allowed"}
         now_ts = time.time()
         for k, v in list(Handler.mcp_pending.items()):
             if now_ts - float(v.get("created", 0)) > 120:
                 Handler.mcp_pending.pop(k, None)
         pid = secrets.token_urlsafe(24)
         Handler.mcp_pending[pid] = {"device_id": dev_id, "cmd": cmd, "args": args, "created": now_ts}
-        self.store.event("mcp", f"pending {pid[:8]} {dev_id} {cmd} (not executed)")
+        digest = hashlib.sha256(json.dumps(args, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+        self.store.event("mcp", f"pending {pid[:8]} {dev_id} {cmd} args_sha256={digest} (not executed)")
         return {"ok": True, "pending_id": pid, "confirm_required": True,
                 "message": "需要管理员在 LING OS UI 确认；MCP 不会自动执行"}
 
@@ -1068,7 +1082,8 @@ class Handler(BaseHTTPRequestHandler):
                     Handler.mcp_pending.pop(pid, None)
                     continue
                 items.append({"pending_id": pid, "device_id": item.get("device_id"),
-                              "cmd": item.get("cmd"), "created": item.get("created")})
+                              "cmd": item.get("cmd"), "args": self._mcp_clean(item.get("args") or {}),
+                              "created": item.get("created")})
             self._json(200, {"pending": items})
             return
         if path.startswith("/api/mcp/"):
@@ -1294,6 +1309,18 @@ class Handler(BaseHTTPRequestHandler):
             self.store.event("mcp", f"/api/mcp/device_request client={client} ip={self.client_address[0]}")
             self._json(200, self._mcp_device_request(body))
             return
+        if path == "/api/mcp/reject":
+            usr = self._require("admin")
+            if not usr:
+                return
+            pid = str(body.get("pending_id") or "")
+            item = Handler.mcp_pending.pop(pid, None)
+            if not item:
+                self._json(404, {"error": "pending not found"})
+                return
+            self.store.event("mcp", f"rejected {item.get('device_id')} {item.get('cmd')} by {usr['username']}")
+            self._json(200, {"ok": True})
+            return
         if path == "/api/mcp/approve":
             usr = self._require("admin")
             if not usr:
@@ -1310,7 +1337,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(503, {"error": "device manager unavailable"})
                 return
             res = self.manager.command(item["device_id"], item["cmd"], item.get("args") or {})
-            self.store.event("mcp", f"approved {item['device_id']} {item['cmd']} by {usr['username']}")
+            digest = hashlib.sha256(json.dumps(item.get("args") or {}, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+            self.store.event("mcp", f"approved {item['device_id']} {item['cmd']} args_sha256={digest} by {usr['username']}")
             self._json(200, {"ok": bool(res and res.get("ok")), "device": res})
             return
         if path == "/api/restore":

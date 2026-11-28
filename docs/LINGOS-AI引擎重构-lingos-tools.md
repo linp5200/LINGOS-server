@@ -1,4 +1,4 @@
-# LING OS MCP 工具（Phase 1，只读）
+# LING OS MCP 工具（只读 + 两阶段写）
 
 `services/lingos_mcp/server.py` 是 DSH/任意 MCP 客户端可用的 stdio JSON-RPC 工具服务。它通过 LING OS Web 的内部 API 工作，不直接暴露 C 18080，也不提供写工具。
 
@@ -10,6 +10,8 @@
 | `lingos_security_status` | 安防策略与状态 |
 | `lingos_events_recent` | 最近事件（1–20 条） |
 | `lingos_c_status` | 通过 C 桥接只读 `status` |
+| `lingos_device_control_request` | 创建 pending，不执行；须管理员确认 |
+| `lingos_health` | Web/MCP/DSH/C 状态 |
 
 ## 启动
 
@@ -35,10 +37,10 @@ MCP 客户端发送 newline-delimited JSON-RPC：
 
 - 仅接受专用 `LINGOS_MCP_TOKEN`，只可访问 `/api/mcp/*` 只读端点；它不能当 admin API token 用。
 - Web 侧用 `secrets.compare_digest` 校验；无 token fail-closed。
-- 只读工具；没有设备开关/写 C 命令。
+- 读工具只读；写操作只有两阶段 pending，MCP 不能直接执行。
 - 使用 `ProxyHandler({})`，不跟随用户代理。
 - 响应上限 512KB。
-- 不把 token 写日志/返回。
+- 不把 token 写日志/返回；pending 展示 args（脱敏）。
 
 ## 已验证
 
