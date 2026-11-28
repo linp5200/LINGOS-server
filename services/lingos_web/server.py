@@ -620,6 +620,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "LingOS-Web/" + VERSION
     store: Store
     web_dir: Path
+    dsh_turns: dict = {}
     lan: bool = False
     pair_code: str = ""
     chat_sock: str = ""
@@ -1006,6 +1007,18 @@ class Handler(BaseHTTPRequestHandler):
                 return
             gw = getattr(self, "dsh_gateway", None)
             self._json(200, gw.health() if gw is not None else {"state": "not-installed", "enabled": False})
+            return
+        if path == "/api/dsh/turn":
+            if not self._require("admin"):
+                return
+            from urllib.parse import parse_qs
+            tid = (parse_qs(urllib.parse.urlsplit(self.path).query).get("id") or [""])[0]
+            item = Handler.dsh_turns.get(tid)
+            if not item:
+                self._json(404, {"error": "turn not found"})
+                return
+            self._json(200, item)
+            return
             return
         if path == "/api/c/pair":
             if not self._require("admin"):
@@ -1831,6 +1844,23 @@ class Handler(BaseHTTPRequestHandler):
                 return
             gw = getattr(self, "dsh_gateway", None)
             if gw is not None and getattr(gw, "enabled", False):
+                if body.get("async") is True:
+                    turn_id = secrets.token_urlsafe(18)
+                    Handler.dsh_turns[turn_id] = {"state": "running", "created": time.time() if "time" in globals() else 0}
+                    # bounded cleanup
+                    if len(Handler.dsh_turns) > 128:
+                        for k in list(Handler.dsh_turns)[:32]:
+                            Handler.dsh_turns.pop(k, None)
+
+                    def _work():
+                        try:
+                            Handler.dsh_turns[turn_id] = {"state": "done", "result": gw.chat(text, session_id="dsh:" + str(_cu["username"] or "admin"))}
+                        except Exception as exc:  # noqa: BLE001
+                            Handler.dsh_turns[turn_id] = {"state": "done", "result": {"ok": False, "code": "DSH_ERROR", "message": str(exc)[:300]}}
+
+                    threading.Thread(target=_work, daemon=True).start()
+                    self._json(202, {"ok": True, "async": True, "turn_id": turn_id})
+                    return
                 res = gw.chat(text, session_id="dsh:" + str(_cu["username"] or "admin"))
                 if not res.get("ok"):
                     self._json(503, {"error": "ai_unavailable", "code": res.get("code"), "detail": res.get("message", ""), "retryable": bool(res.get("retryable"))})
