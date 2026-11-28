@@ -17,7 +17,8 @@ $LINGOS_ROOT/lib/lingos_mcp/server.py
 
 Required runtime env:
 
-- `LINGOS_ROOT` (default `/LINGOS`)
+- `LINGOS_MCP_SERVER` (absolute path to `lingos_mcp/server.py`)
+- `LINGOS_ROOT` (default `/LINGOS`, optional)
 - `LINGOS_WEB_URL` (default `http://127.0.0.1:8080`)
 - `LINGOS_MCP_TOKEN` (same value in Web and MCP)
 - `LINGOS_MCP_CLIENT` (optional audit identity)
