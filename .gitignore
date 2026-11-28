@@ -31,3 +31,11 @@ data/
 .idea/
 *.swp
 webui/index.static.bak
+
+# local review evidence
+review-artifacts/
+docs/review-artifacts/
+
+# local binaries/legacy
+lingosctl
+webdesk-legacy-0.13/

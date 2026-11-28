@@ -20,6 +20,7 @@ class WebTest(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp(prefix="lingos-web-test-")
         cls.store = server.Store(Path(cls.tmp))
         server.Handler.store = cls.store
+        server.Handler.c_bridge = server.CBridge(Path(cls.tmp))
         server.Handler.manager = server.DeviceManager(cls.store)
         server.Handler.web_dir = HERE / "webdesk"
         server.Handler.lan = False
@@ -163,6 +164,154 @@ class WebTest(unittest.TestCase):
         st = r.status
         conn.close()
         return st, body
+
+    def test_14c_mcp_scoped_token(self):
+        old = getattr(server.Handler, "mcp_token", "")
+        server.Handler.mcp_token = "mcp-secret"
+        old_cookie = getattr(WebTest, "cookie", "")
+        WebTest.cookie = ""
+        try:
+            st, raw = self.req("GET", "/api/mcp/devices")
+            self.assertEqual(st, 401)
+            self.store.add_device("cam.test", "测试摄像头", "camera", "virtual", 1, {
+                "stream": "rtsp://user:pass@192.0.2.10/live?token=secret",
+                "apiKey": "should-not-leak", "on": False,
+            })
+            self.store.add_device("write.light", "可写灯", "light", "virtual", 1, {"on": False})
+            st, raw = self.req("GET", "/api/mcp/devices", extra_headers={"Authorization": "Bearer mcp-secret"})
+            self.assertEqual(st, 200)
+            body = json.loads(raw)
+            self.assertIn("devices", body)
+            text = raw
+            self.assertNotIn("user:pass", text)
+            self.assertNotIn("token=secret", text)
+            self.assertNotIn("apiKey", text)
+            # two-phase device request: creates pending, does not execute
+            st, raw = self.req("POST", "/api/mcp/device_request", {"device_id": "write.light", "cmd": "on", "args": {}},
+                               extra_headers={"Authorization": "Bearer mcp-secret"})
+            self.assertEqual(st, 200)
+            pending = json.loads(raw)
+            self.assertTrue(pending.get("confirm_required"))
+            self.assertFalse(self.store.get_device("write.light")["state"].get("on"))
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            st, raw = self.req("GET", "/api/mcp/pending")
+            self.assertIn("args", json.loads(raw)["pending"][0])
+            # server-side schema: a sensor write and unknown cmd are rejected
+            st, raw = self.req("POST", "/api/mcp/device_request", {"device_id": "cam.test", "cmd": "set", "args": {"nested": {"x": 1}}},
+                               extra_headers={"Authorization": "Bearer mcp-secret"})
+            self.assertNotEqual(json.loads(raw).get("ok"), True)
+            if not self.store.verify_user("admin", "testpass123"):
+                self.store.create_user("admin", "testpass123", "admin")
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            st, _ = self.req("POST", "/api/mcp/reject", {"pending_id": "no-such"})
+            self.assertEqual(st, 404)
+            st, _ = self.req("POST", "/api/mcp/approve", {"pending_id": pending["pending_id"]})
+            self.assertEqual(st, 200)
+            self.assertTrue(self.store.get_device("write.light")["state"].get("on"))
+            # brightness is a real adapter command, not a silent no-op
+            st, raw = self.req("POST", "/api/mcp/device_request", {"device_id": "write.light", "cmd": "brightness", "args": {"value": 45}},
+                               extra_headers={"Authorization": "Bearer mcp-secret"})
+            brightness_pending = json.loads(raw)
+            st, _ = self.req("POST", "/api/mcp/approve", {"pending_id": brightness_pending["pending_id"]})
+            self.assertEqual(st, 200)
+            self.assertEqual(self.store.get_device("write.light")["state"].get("brightness"), 45)
+            # scoped token must not become an admin token
+            WebTest.cookie = ""
+            st, _ = self.req("POST", "/api/c/cmd", {"cmd": "status", "args": {}},
+                             extra_headers={"Authorization": "Bearer mcp-secret"})
+            self.assertIn(st, (401, 403))
+            # pending list is admin-only and contains the created request
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            pending_item = {"device_id": "write.light", "cmd": "off", "args": {}, "created": __import__("time").time()}
+            server.Handler.mcp_pending["pending-test"] = pending_item
+            st, raw = self.req("GET", "/api/mcp/pending")
+            self.assertEqual(st, 200)
+            self.assertTrue(any(x["pending_id"] == "pending-test" for x in json.loads(raw)["pending"]))
+            server.Handler.mcp_pending.pop("pending-test", None)
+            # admin token issuance/revocation
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            st, raw = self.req("POST", "/api/mcp/token", {"client": "issued-client"})
+            self.assertEqual(st, 200)
+            issued = json.loads(raw)["token"]
+            WebTest.cookie = ""
+            st, _ = self.req("GET", "/api/mcp/devices", extra_headers={"Authorization": "Bearer " + issued})
+            self.assertEqual(st, 200)
+            WebTest.cookie = old_cookie
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            st, _ = self.req("POST", "/api/mcp/token/revoke", {"token": issued})
+            self.assertEqual(st, 200)
+            WebTest.cookie = ""
+            st, _ = self.req("GET", "/api/mcp/devices", extra_headers={"Authorization": "Bearer " + issued})
+            self.assertEqual(st, 401)
+            # per-client token identity is recorded in MCP audit
+            server.Handler.mcp_clients = {"client-token": "alice-laptop"}
+            WebTest.cookie = ""
+            st, _ = self.req("GET", "/api/mcp/devices",
+                             extra_headers={"Authorization": "Bearer client-token"})
+            self.assertEqual(st, 200)
+            self.assertTrue(any("client=alice-laptop" in e["detail"] for e in self.store.events(50) if e["kind"] == "mcp"))
+        finally:
+            server.Handler.mcp_token = old
+            server.Handler.mcp_clients = {}
+            WebTest.cookie = old_cookie
+
+    def test_14d_device_audit_redacts_args(self):
+        self.store.add_device("audit.light", "审计灯", "light", "virtual", 1, {"on": False})
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        st, _ = self.req("POST", "/api/devices/audit.light/command",
+                         {"cmd": "on", "args": {"password": "hunter2", "token": "tok-abc"}})
+        self.assertEqual(st, 200)
+        events = self.store.events(20)
+        detail = next((e["detail"] for e in events if e["kind"] == "device"), "")
+        self.assertIn("args_sha256=", detail)
+        self.assertNotIn("hunter2", detail)
+        self.assertNotIn("tok-abc", detail)
+
+    def test_14b_dsh_turn_owner_and_async(self):
+        class FakeGw:
+            enabled = True
+            def chat(self, text, session_id):
+                return {"ok": True, "reply": "async-ok", "session_id": session_id}
+
+        old = getattr(server.Handler, "dsh_gateway", None)
+        try:
+            server.Handler.dsh_gateway = FakeGw()
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            admin_cookie = WebTest.cookie
+            if self.store.verify_user("carol", "carolpass123") is None:
+                self.store.create_user("carol", "carolpass123", "user")
+            st, raw = self.req("POST", "/api/chat", {"text": "hi", "async": True})
+            self.assertEqual(st, 202)
+            tid = json.loads(raw).get("turn_id")
+            self.assertTrue(tid)
+            for _ in range(20):
+                st, raw = self.req("GET", "/api/dsh/turn?id=" + tid)
+                body = json.loads(raw) if raw else {}
+                if st == 200 and body.get("state") == "done":
+                    break
+                import time
+                time.sleep(0.05)
+            self.assertEqual(st, 200)
+            result = body.get("result", {})
+            self.assertTrue(result.get("ok"))
+            self.assertIn("display", result)
+            self.assertIn("speech", result)
+            self.assertIn("text", result.get("speech", {}))
+            # another user may not read the turn id
+            self.req("POST", "/api/login", {"username": "carol", "password": "carolpass123"})
+            st, _ = self.req("GET", "/api/dsh/turn?id=" + tid)
+            self.assertEqual(st, 403)
+            # admin reading another user's turn must be 404; expired running -> done
+            WebTest.cookie = admin_cookie
+            server.Handler.dsh_turns["foreign"] = {"state": "running", "username": "carol", "created": 0}
+            st, _ = self.req("GET", "/api/dsh/turn?id=foreign")
+            self.assertEqual(st, 404)
+            server.Handler.dsh_turns["expired"] = {"state": "running", "username": "admin", "created": 0}
+            st, raw = self.req("GET", "/api/dsh/turn?id=expired")
+            self.assertEqual(st, 200)
+            self.assertEqual(json.loads(raw).get("state"), "done")
+        finally:
+            server.Handler.dsh_gateway = old
 
     def test_14_restore_backup(self):
         st, _ = self.req("POST", "/api/fs/write", {"path": "/restore.txt", "content": "before"})

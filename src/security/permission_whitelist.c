@@ -466,6 +466,32 @@ static int wl_seed_app(const char *app_id, const char *desc,
     return wl_add_perms(app, perms, n);
 }
 
+/* 只补“缺失的应用条目”，不向已有条目追加权限——避免把用户显式 revoke 的权限
+ * 在每次启动时又加回来。 */
+static int wl_ensure_app(const char *app_id, const char *desc,
+                         const permission_type_t *perms, int n) {
+    if (!g_whitelist_root) return 0;
+    cJSON *apps = cJSON_GetObjectItem(g_whitelist_root, "apps");
+    if (!apps || !cJSON_IsArray(apps)) {
+        apps = cJSON_CreateArray();
+        if (!apps) return 0;
+        cJSON_AddItemToObject(g_whitelist_root, "apps", apps);
+    }
+    cJSON *app = NULL;
+    cJSON_ArrayForEach(app, apps) {
+        cJSON *id = cJSON_GetObjectItem(app, "id");
+        if (id && cJSON_IsString(id) && strcmp(id->valuestring, app_id) == 0)
+            return 0;   /* 已有条目：不碰用户配置 */
+    }
+    app = cJSON_CreateObject();
+    if (!app) return 0;
+    cJSON_AddStringToObject(app, "id", app_id);
+    cJSON_AddStringToObject(app, "desc", desc);
+    cJSON_AddItemToObject(app, "permissions", cJSON_CreateArray());
+    cJSON_AddItemToArray(apps, app);
+    return wl_add_perms(app, perms, n);
+}
+
 int permission_whitelist_seed_defaults(void) {
     if (!g_loaded) {
         if (permission_whitelist_load() != 0) return -1;
@@ -524,6 +550,33 @@ int permission_whitelist_acquire(void) {
     if (!existed) {
         LOG_WARN_T("PermWhitelist", "Acquire", "ColdStart", "whitelist absent -> seeding defaults");
         return permission_whitelist_seed_defaults();
+    }
+
+    /* 升级/损坏/空文件：只补缺失的应用条目，不覆盖已有权限。 */
+    static const permission_type_t AI_PERMS[] = {
+        PERM_FILE_READ, PERM_FILE_WRITE, PERM_FILE_DELETE, PERM_FILE_EXEC, PERM_FILE_LIST,
+        PERM_NET_CONNECT, PERM_NET_DNS, PERM_NET_BIND, PERM_SYSCALL
+    };
+    static const permission_type_t VISIOND_PERMS[] = { PERM_CAMERA, PERM_FILE_WRITE };
+    static const permission_type_t VOICED_PERMS[] = { PERM_MICROPHONE, PERM_FILE_WRITE };
+    static const permission_type_t MONITOR_PERMS[] = { PERM_CAMERA, PERM_FILE_READ, PERM_FILE_WRITE };
+    int added = 0;
+    pthread_mutex_lock(&g_whitelist_lock);
+    added += wl_ensure_app("ai", "AI Agent (daemon.sock exec plane)", AI_PERMS,
+                           (int)(sizeof(AI_PERMS) / sizeof(AI_PERMS[0])));
+    added += wl_ensure_app("visiond", "vision daemon (legacy camera capture)", VISIOND_PERMS,
+                           (int)(sizeof(VISIOND_PERMS) / sizeof(VISIOND_PERMS[0])));
+    added += wl_ensure_app("monitor", "monitor daemon (camera capture + storage)", MONITOR_PERMS,
+                           (int)(sizeof(MONITOR_PERMS) / sizeof(MONITOR_PERMS[0])));
+    added += wl_ensure_app("voiced", "voice daemon (microphone)", VOICED_PERMS,
+                           (int)(sizeof(VOICED_PERMS) / sizeof(VOICED_PERMS[0])));
+    pthread_mutex_unlock(&g_whitelist_lock);
+    if (added > 0) {
+        if (permission_whitelist_save() != 0) {
+            LOG_ERROR_T("PermWhitelist", "Acquire", "SaveFail", "cannot persist repaired whitelist");
+            return -1;
+        }
+        LOG_WARN_T("PermWhitelist", "Acquire", "Repaired", "added %d missing app entries", added);
     }
     LOG_INFO_T("PermWhitelist", "Acquire", "OK", "whitelist loaded from disk");
     return 0;

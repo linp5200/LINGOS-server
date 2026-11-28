@@ -18,6 +18,7 @@
 #include <signal.h>
 #include <errno.h>
 #include <time.h>
+#include "../security/permission_whitelist.h"
 
 #include "monitor_config.h"
 #include "camera_input.h"
@@ -102,6 +103,10 @@ int main(int argc, char **argv) {
     const char *app_id = "monitor";
     for (int i = 1; i < argc - 1; i++) {
         if (strcmp(argv[i], "--app-id") == 0) app_id = argv[i + 1];
+    }
+    /* 独立进程必须显式加载权限白名单；否则 camera_init 因 g_loaded=0 必然被拒。 */
+    if (permission_whitelist_acquire() != 0) {
+        LOG_ERROR_T("Monitor", "Main", "PermWhitelist", "whitelist acquire failed (camera will be denied)");
     }
     camera_set_app_id(app_id);
     LOG_INFO_T("Monitor", "Main", "Identity", "camera app_id='%s' (fail-closed if no CAMERA perm)", app_id);

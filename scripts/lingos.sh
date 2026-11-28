@@ -48,6 +48,7 @@ _wait_gone() {
 _sync_python_scripts() {
     local src="$ROOT/python/server" dst="$ROOT/bin"
     [ -d "$src" ] || return 0
+    [ "${LINGOS_AI_ENGINE:-dsh}" = "legacy" ] || return 0
     [ -f "$src/ai_server.py" ] || return 0
     mkdir -p "$dst"
     # 【0.7.1-hf3 修复】方向修正：仅当源**比目标更新**时才同步。

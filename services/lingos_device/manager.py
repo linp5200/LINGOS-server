@@ -13,6 +13,7 @@ broken LAN device cannot take down the Web desktop.
 from __future__ import annotations
 
 import json
+import hashlib
 import ssl
 import urllib.request
 from typing import Any
@@ -255,9 +256,16 @@ class DeviceManager:
         adapter = self.adapters.get(dev.get("protocol") or "virtual")
         if adapter is None:
             return {"ok": False, "error": "unknown protocol"}
+        old_state = dict(dev.get("state") or {})
         res = adapter.command(dev, cmd, args or {})
         if res.get("ok"):
-            state = res.get("state") or dev.get("state") or {}
+            supplied = isinstance(res.get("state"), dict)
+            state = res.get("state") if supplied else old_state
             self.store.update_device_state(dev_id, state)
-            self.store.event("device", f"{dev_id} {cmd} {json.dumps(args or {}, ensure_ascii=False)}")
+            res["changed"] = (state != old_state) if supplied else None
+            # Audit only argument names + a digest, never raw values (they may
+            # contain camera/device credentials).
+            keys = ",".join(sorted(str(k)[:40] for k in (args or {})))[:160]
+            digest = hashlib.sha256(json.dumps(args or {}, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+            self.store.event("device", f"{dev_id} {cmd} keys=[{keys}] args_sha256={digest} changed={res['changed']}")
         return res

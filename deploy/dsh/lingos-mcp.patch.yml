@@ -1,0 +1,22 @@
+# Mount the read-only LING OS MCP tools into a DSH profile.
+# Replace the path with the installed LING OS server path.
+- insert:
+    - id: mcp-lingos
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: lingos
+        transport: stdio
+        command: python3
+        args:
+          - /LINGOS/lib/lingos_mcp/server.py
+        env:
+          LINGOS_WEB_URL: !!js process.env.LINGOS_WEB_URL
+          LINGOS_MCP_TOKEN: !!js process.env.LINGOS_MCP_TOKEN
+        toolCallTimeoutMs: 15000
+        maxInstructionBytes: 8192
+        failOnStartupError: false
+        reconnect:
+          enabled: true
+          initialDelayMs: 500
+          maxDelayMs: 30000
+          maxAttempts: 10

@@ -507,7 +507,7 @@ lingos_alertd: $(ALERT_MAIN_SRCS) $(ALERT_CORE_SRCS) $(CORE_DAEMON) \
                $(SRC_DIR)/net/http_client.c $(SRC_DIR)/net/https_client.c
 	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $@ $(MINIMAL_LDFLAGS) -lpthread -ldl -lm
 
-lingos_visiond: $(VISION_MAIN_SRCS) $(VISION_CORE_SRCS) $(CORE_DAEMON)
+lingos_visiond: $(VISION_MAIN_SRCS) $(VISION_CORE_SRCS) $(SRC_DIR)/monitor/monitor_config.c $(CORE_DAEMON)
 	$(CC) $(CFLAGS) $(INCLUDES) $^ -o $@ $(MINIMAL_LDFLAGS)
 
 # 【2026-10-10】监控系统 / AI 识别引擎（拆分为独立进程）

@@ -51,6 +51,56 @@ if [ -f tests/test_lingos_web.py ]; then
 else
     note "无 lingos_web 单测"
 fi
+if [ -f tests/test_c_bridge.py ]; then
+    python3 tests/test_c_bridge.py 2>/tmp/syntax.err || { bad "c_bridge 单测"; cat /tmp/syntax.err; }
+else
+    note "无 c_bridge 单测"
+fi
+if [ -f tests/test_dsh_gateway.py ]; then
+    python3 tests/test_dsh_gateway.py 2>/tmp/syntax.err || { bad "dsh_gateway 单测"; cat /tmp/syntax.err; }
+else
+    note "无 dsh_gateway 单测"
+fi
+if [ -f tests/test_server_import.py ]; then
+    python3 tests/test_server_import.py 2>/tmp/syntax.err || { bad "server import 单测"; cat /tmp/syntax.err; }
+else
+    note "无 server import 单测"
+fi
+if [ -f tests/test_lingos_mcp.py ]; then
+    python3 tests/test_lingos_mcp.py 2>/tmp/syntax.err || { bad "lingos_mcp 单测"; cat /tmp/syntax.err; }
+else
+    note "无 lingos_mcp 单测"
+fi
+if [ -f tests/test_lingos_mcp_contract.py ]; then
+    python3 tests/test_lingos_mcp_contract.py 2>/tmp/syntax.err || { bad "lingos_mcp 契约"; cat /tmp/syntax.err; }
+else
+    note "无 lingos_mcp 契约"
+fi
+if [ -f tests/test_chat_contract.py ]; then
+    python3 tests/test_chat_contract.py 2>/tmp/syntax.err || { bad "legacy chat 契约"; cat /tmp/syntax.err; }
+else
+    note "无 legacy chat 契约"
+fi
+if [ -f tests/test_ai_socket_bridge.py ]; then
+    python3 tests/test_ai_socket_bridge.py 2>/tmp/syntax.err || { bad "ai.sock 桥"; cat /tmp/syntax.err; }
+else
+    note "无 ai.sock 桥测试"
+fi
+if [ -f tests/test_lingos_device_manager.py ]; then
+    python3 tests/test_lingos_device_manager.py 2>/tmp/syntax.err || { bad "device manager 写语义"; cat /tmp/syntax.err; }
+else
+    note "无 device manager 写语义"
+fi
+if [ -f tests/test_mcp_web_e2e.py ]; then
+    python3 tests/test_mcp_web_e2e.py 2>/tmp/syntax.err || { bad "MCP→Web E2E"; cat /tmp/syntax.err; }
+else
+    note "无 MCP→Web E2E"
+fi
+if [ -f tests/test_lingos_snapshot.py ]; then
+    python3 tests/test_lingos_snapshot.py 2>/tmp/syntax.err || { bad "lingos_snapshot 单测"; cat /tmp/syntax.err; }
+else
+    note "无 lingos_snapshot 单测"
+fi
 
 note "== Desktop Entry =="
 while IFS= read -r f; do

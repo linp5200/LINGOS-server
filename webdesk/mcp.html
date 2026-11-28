@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LING OS · MCP 待确认</title>
+<style>
+:root{--bg:#f7f8fa;--surface:#fff;--text:#0f1115;--text2:#4b5563;--border:#e6e9ef;--accent:#2563eb;--danger:#dc2626}
+@media(prefers-color-scheme:dark){:root{--bg:#0f0f10;--surface:#202023;--text:#f4f4f5;--text2:#b4b8bf;--border:#383a3f;--accent:#7aaaff;--danger:#f87171}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,"Noto Sans SC",sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:28px 18px}.head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}
+h1{font-size:21px;margin:0}p{color:var(--text2)}button{font:inherit;min-height:44px;padding:0 14px;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--text);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.actions{display:flex;gap:8px;flex-shrink:0}.args{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px;margin:8px 0 0;font-size:12px;color:var(--text2);white-space:pre-wrap;max-width:420px}.meta{color:var(--text2);font-size:12px;margin-top:4px}.empty{padding:28px;text-align:center;color:var(--text2)}
+.err{color:var(--danger);white-space:pre-wrap}</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="head"><div><h1>MCP 待确认</h1><p>AI 只能发起请求，必须由管理员在这里确认后才会执行。</p></div><button id="refresh">刷新</button></div>
+  <div id="list"></div>
+  <div id="err" class="err"></div>
+</main>
+<script>
+async function load(){
+  const list=document.getElementById('list'),err=document.getElementById('err');
+  err.textContent='';
+  try{
+    const r=await fetch('/api/mcp/pending',{credentials:'same-origin'});
+    if(r.status===401||r.status===403){list.innerHTML='<div class="empty">需要管理员登录后访问。</div>';return}
+    const data=await r.json();
+    const items=data.pending||[];
+    if(!items.length){list.innerHTML='<div class="empty">当前没有待确认请求。</div>';return}
+    list.innerHTML=items.map(x=>`<article class="card"><div class="row"><div><b>${escapeHtml(x.device_id)}</b><div class="meta">${escapeHtml(x.cmd)} · ${new Date((x.created||0)*1000).toLocaleString()}</div><pre class="args">${escapeHtml(JSON.stringify(x.args||{},null,2))}</pre></div><div class="actions"><button data-reject="${escapeHtml(x.pending_id)}">拒绝</button><button class="primary" data-approve="${escapeHtml(x.pending_id)}">确认执行</button></div></div></article>`).join('');
+  }catch(e){err.textContent='读取失败：'+e.message}
+}
+function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+document.addEventListener('click',async e=>{
+  const reject=e.target.closest('[data-reject]');
+  if(reject){reject.disabled=true;try{const r=await fetch('/api/mcp/reject',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({pending_id:reject.dataset.reject})});if(!r.ok)throw new Error('拒绝失败');await load()}catch(err){document.getElementById('err').textContent=err.message;reject.disabled=false}return}
+  const b=e.target.closest('[data-approve]');if(!b)return;
+  if(!confirm('确认执行这个设备命令？'))return;
+  b.disabled=true;
+  try{
+    const r=await fetch('/api/mcp/approve',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({pending_id:b.dataset.approve})});
+    const d=await r.json();
+    if(r.status===409 && d.changed===false){document.getElementById('err').textContent='设备状态没有变化（no-op），未计为失败。';b.disabled=false;return}
+    if(!r.ok||!d.ok)throw new Error(d.error||'执行失败');
+    await load();
+  }catch(err){document.getElementById('err').textContent=err.message;b.disabled=false}
+});
+document.getElementById('refresh').onclick=load;
+load();setInterval(load,5000);
+</script>
+</body>
+</html>

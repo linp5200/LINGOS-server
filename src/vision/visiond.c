@@ -10,6 +10,7 @@
 
 #include "visiond.h"
 #include "../monitor/camera_input.h"   /* 【2026-10-10】采集层已迁至 monitor（先生 09-05 裁决）*/
+#include "../monitor/monitor_config.h"
 #include "vision_config.h"
 #include "detection_engine.h"
 #include "spatial_mapper.h"
@@ -34,6 +35,7 @@
 #include <sys/un.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include "../security/permission_whitelist.h"
 
 /* ============================================================
  * 全局状态
@@ -226,14 +228,33 @@ static void vision_report_results(detection_result_t *results, int count) {
  * 检测线程
  * ============================================================ */
 
+/* 仅 detect 线程在 camera_init 前写入一次；不要把热重载/多线程接到这里。 */
+static monitor_config_t g_camera_cfg;
+
+/* vision_config_t 与 monitor_config_t 的采集字段同名；camera_init 只读采集面，
+ * 这里显式构造一份 monitor 配置，避免把检测配置指针强转给采集层。 */
+static void camera_cfg_sync(void) {
+    monitor_config_set_defaults(&g_camera_cfg);
+    g_camera_cfg.camera_device = g_config.camera_device;
+    safe_strncpy(g_camera_cfg.device_path, g_config.device_path, sizeof(g_camera_cfg.device_path));
+    safe_strncpy(g_camera_cfg.camera_source, g_config.camera_source, sizeof(g_camera_cfg.camera_source));
+    safe_strncpy(g_camera_cfg.rtsp_url, g_config.rtsp_url, sizeof(g_camera_cfg.rtsp_url));
+    g_camera_cfg.rtsp_frame_port = g_config.rtsp_frame_port;
+    g_camera_cfg.rtsp_http_port = g_config.rtsp_http_port;
+    g_camera_cfg.width = g_config.width;
+    g_camera_cfg.height = g_config.height;
+    g_camera_cfg.fps = g_config.fps;
+}
+
 static void* detect_thread_func(void *arg) {
     (void)arg;
+    camera_cfg_sync();
 
     /* 【0.7.0 S2-1 修复】无摄像头 ≠ 崩溃：降级为"视觉待机"+30s 重试
      *   旧行为：camera_init 失败 → REPORT_ERROR → abort() 崩溃 →
      *   supervisor/watchdog 反复重启（先生真机 2026-09-24：无摄像头设备崩溃循环）。
      *   新行为：进程保持存活；摄像头可用后自动恢复（热插拔自愈）。 */
-    int camera_ok = (camera_init(&g_config) == 0);
+    int camera_ok = (camera_init(&g_camera_cfg) == 0);
     if (!camera_ok) {
         LOG_WARN_T("Visiond", "Camera", "InitFail",
                    "camera unavailable — vision STANDBY mode (retry every 30s, process stays alive)");
@@ -253,7 +274,9 @@ static void* detect_thread_func(void *arg) {
         if (!camera_ok) {
             for (int i = 0; i < 30 && g_running; i++) sleep(1);
             if (!g_running) break;
-            if (camera_init(&g_config) == 0) {
+            /* 瞬时 acquire 失败后允许自愈；acquire 幂等。 */
+            (void)permission_whitelist_acquire();
+            if (camera_init(&g_camera_cfg) == 0) {
                 camera_ok = 1;
                 LOG_INFO_T("Visiond", "Camera", "Recovered", "camera initialized after retry");
             }
@@ -308,6 +331,10 @@ int main(int argc, char **argv) {
     (void)argv;
 
     log_system_init();
+    /* 独立进程必须显式加载权限白名单；否则 camera_init 会因 g_loaded=0 永久 fail-closed。 */
+    if (permission_whitelist_acquire() != 0) {
+        LOG_ERROR_T("Visiond", "Main", "PermWhitelist", "whitelist acquire failed (camera will be denied)");
+    }
     LOG_INFO_T("Visiond", "Main", "Start", "LING OS Vision Daemon v%s starting", LINGOS_VERSION);
 
     signal(SIGTERM, signal_handler);

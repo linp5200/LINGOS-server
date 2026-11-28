@@ -737,7 +737,15 @@ int ensure_daemon_running(void) {
 }
 
 int ensure_ai_server_running(void) {
-    LOG_INFO_T("Main", "EnsureAI", "Enter", "starting AI server");
+    /* AI engine switch: default is DSH (Web calls DSH SDK directly).
+     * Legacy ai_server.py remains only when LINGOS_AI_ENGINE=legacy. */
+    const char *engine = getenv("LINGOS_AI_ENGINE");
+    if (!engine || strcmp(engine, "legacy") != 0) {
+        LOG_INFO_T("Main", "EnsureAI", "Skip", "LINGOS_AI_ENGINE=%s; DSH owns AI, legacy ai_server not started",
+                   engine ? engine : "dsh(default)");
+        return 0;
+    }
+    LOG_INFO_T("Main", "EnsureAI", "Enter", "starting legacy AI server");
     const char *script_path = "/LINGOS/bin/ai_server.py";
     const char *pid_path = LINGOS_RUN_DIR "/ai_server.pid";
     const char *socket_path = AI_SOCKET_PATH;

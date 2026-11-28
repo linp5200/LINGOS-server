@@ -1,0 +1,23 @@
+# LING OS DSH bundle: mount the read-only + two-phase-write MCP tools.
+# The MCP server lives in the LING OS install tree; override LINGOS_ROOT for dev.
+- insert:
+    - id: mcp-lingos
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: lingos
+        transport: stdio
+        command: python3
+        args:
+          - !!js process.env.LINGOS_MCP_SERVER
+        env:
+          LINGOS_WEB_URL: !!js process.env.LINGOS_WEB_URL
+          LINGOS_MCP_TOKEN: !!js process.env.LINGOS_MCP_TOKEN
+          LINGOS_MCP_CLIENT: !!js process.env.LINGOS_MCP_CLIENT
+        toolCallTimeoutMs: 15000
+        maxInstructionBytes: 8192
+        failOnStartupError: false
+        reconnect:
+          enabled: true
+          initialDelayMs: 500
+          maxDelayMs: 30000
+          maxAttempts: 10
