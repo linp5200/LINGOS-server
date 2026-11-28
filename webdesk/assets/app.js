@@ -729,6 +729,13 @@
         '<ol><li><b>加设备</b><span>点「加一台」或局域网发现。</span><button class="btn btn--sm" data-nav="devices">去设备</button></li>' +
         '<li><b>接 AI</b><span>设置 → AI 引擎，填云端 key 或用本地 Ollama。</span><button class="btn btn--sm" data-nav="settings" data-set-target="ai">去设置</button></li>' +
         '<li><b>定隐私等级</b><span>安全页选 L1–L4，默认 L1。</span><button class="btn btn--sm" data-nav="security">去安全</button></li></ol></section>' : '') +
+      '<section class="panel new-help"><div class="panel-head"><h2>新功能与帮助</h2><span class="more">0.18</span></div>' +
+        '<div class="help-grid">' +
+          '<a class="help-item" href="/mcp.html"><b>AI 设备确认</b><span>AI 只能发起请求，管理员在这里批准或拒绝；不会自动执行。</span><em>打开确认页</em></a>' +
+          '<a class="help-item" href="/preview"><b>实时预览</b><span>用真实设备、事件和安防数据检查当前状态，不使用假数据。</span><em>打开预览</em></a>' +
+          '<button class="help-item" data-nav="settings" data-set-target="ai"><b>接入 AI</b><span>配置模型提供商。没有凭据时 AI 会明确报错，不会伪造回答。</span><em>去 AI 设置</em></button>' +
+          '<button class="help-item" data-nav="backup"><b>备份与恢复</b><span>导出整机数据或从备份恢复；恢复前会二次确认。</span><em>去备份</em></button>' +
+        '</div></section>' +
       '<div class="home-grid">' +
         '<div class="home-main">' +
           '<div class="summary">' +
