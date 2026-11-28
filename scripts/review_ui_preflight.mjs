@@ -11,7 +11,9 @@
  *   node scripts/review_ui_preflight.mjs --input /abs/path/page.html --out /abs/out
  *   node scripts/review_ui_preflight.mjs --input http://127.0.0.1:18085/preview
  */
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile, readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
@@ -147,8 +149,16 @@ try {
       await context.close()
     }
   }
+  let inputHash = ''
+  try {
+    if (!/^https?:\/\//.test(input)) inputHash = createHash('sha256').update(await readFile(path.resolve(input))).digest('hex')
+  } catch {}
+  let gitRev = ''
+  try { gitRev = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: process.cwd(), encoding: 'utf8' }).trim() } catch {}
   const report = {
     ok: pageErrors.length === 0,
+    inputHash,
+    gitRev,
     browser: browserMode,
     input: urlOf(input),
     testedAt: new Date().toISOString(),
