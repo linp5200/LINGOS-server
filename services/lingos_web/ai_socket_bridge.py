@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import socket
 import struct
 import threading
@@ -94,6 +95,13 @@ def _handle(gateway, conn: socket.socket) -> None:
                               "msg": out.get("msg") or out.get("message") or ""})
                 continue
             if cmd == "auth_respond":
+                # Never let a same-uid socket peer approve its own request.
+                # The native client must carry a one-time human-confirmation token.
+                expected = os.environ.get("LINGOS_AI_AUTH_CONFIRM", "").strip()
+                supplied = str(req.get("confirm") or "").strip()
+                if not expected or not supplied or not secrets.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")):
+                    _reply(conn, {"status": "error", "content": "human confirmation token required"})
+                    continue
                 decision = str(req.get("decision") or "").lower()
                 action = "approve" if decision in ("approve", "approved", "yes", "ok", "allow", "always") else "reject"
                 out = _auth_call({"cmd": action, "request_id": req.get("request_id") or req.get("req_id") or ""})

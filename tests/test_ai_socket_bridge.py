@@ -42,6 +42,12 @@ class BridgeTest(unittest.TestCase):
                 out = json.loads(data.decode().splitlines()[0])
                 self.assertEqual(out["request_id"], "req-1")
                 self.assertTrue(out["has_pending"])
+                # same-uid peers cannot self-approve without the human token
+                c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.settimeout(5); c.connect(path)
+                c.sendall(b'{"cmd":"auth_respond","request_id":"req-1","decision":"approve"}\n')
+                data = c.recv(4096); c.close()
+                out = json.loads(data.decode().splitlines()[0])
+                self.assertEqual(out["status"], "error")
             finally:
                 srv.close(); auth_srv.close()
                 if old is None: os.environ.pop("LINGOS_AUTH_SOCKET", None)

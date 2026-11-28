@@ -727,6 +727,9 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in list(Handler.mcp_pending.items()):
             if now_ts - float(v.get("created", 0)) > 120:
                 Handler.mcp_pending.pop(k, None)
+            elif v.get("device_id") == dev_id and v.get("cmd") == cmd and (v.get("args") or {}) == args:
+                return {"ok": True, "pending_id": k, "confirm_required": True,
+                        "message": "相同请求已在等待确认"}
         pid = secrets.token_urlsafe(24)
         Handler.mcp_pending[pid] = {"device_id": dev_id, "cmd": cmd, "args": args, "created": now_ts}
         digest = hashlib.sha256(json.dumps(args, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
@@ -734,9 +737,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             url = str(self.store.setting_get("notify_webhook", "") or "")
             if url:
-                self._webhook_send(url, {"source": "ling-os", "kind": "mcp_pending",
-                                         "pending_id": pid, "device_id": dev_id, "cmd": cmd,
-                                         "text": "AI 请求操作设备，请到 MCP 管理页确认。"})
+                payload = {"source": "ling-os", "kind": "mcp_pending",
+                           "pending_id": pid, "device_id": dev_id, "cmd": cmd,
+                           "text": "AI 请求操作设备，请到 MCP 管理页确认。"}
+                threading.Thread(target=self._webhook_send, args=(url, payload), daemon=True).start()
         except Exception:
             pass
         return {"ok": True, "pending_id": pid, "confirm_required": True,
