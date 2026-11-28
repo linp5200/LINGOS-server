@@ -30,3 +30,22 @@ export LINGOS_AI_ENGINE=legacy
 - mock Anthropic Messages 的 DSH→MCP→Web 工具链路已通过。
 - 真实 DeepSeek API 尚未验证（无可用凭据）。
 - 完整 `sdk` profile 冷启动约 146–155s；`prewarm` 必须开启。
+
+## 安装 DSH runtime
+
+```bash
+sudo DSH_SOURCE=/path/to/deepseek-harness-master \
+  ./deploy/dsh/install-runtime.sh
+```
+
+生成：
+
+```text
+/LINGOS/bin/dsh
+/LINGOS/state/dsh/home
+/LINGOS/state/dsh/venv
+```
+
+Web 进程必须使用 venv 的 Python（或把 pydantic 装进其解释器），否则启动会报
+`ModuleNotFoundError: No module named 'pydantic'`。当前仓库脚本只负责生成 runtime，
+未替系统 Python 安装依赖。
