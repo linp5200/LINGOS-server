@@ -1018,10 +1018,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"devices": self._mcp_devices()})
                 return
             if path == "/api/mcp/security":
-                self._json(200, self._security_state())
+                self._json(200, self._mcp_clean(self._security_state()))
                 return
             if path == "/api/mcp/events":
-                self._json(200, {"events": self.store.events(20)})
+                self._json(200, {"events": self._mcp_clean(self.store.events(20))})
                 return
             if path == "/api/mcp/c_status":
                 self._json(200, self.c_bridge.command("status", {}))
@@ -2235,6 +2235,25 @@ class Handler(BaseHTTPRequestHandler):
             return True, json.dumps(obj, ensure_ascii=False)[:2000]
         except Exception as e:
             return False, f"AI 服务暂未连接（{e}）。"
+
+    def _mcp_clean(self, value):
+        if isinstance(value, dict):
+            return {k: self._mcp_clean(v) for k, v in value.items()
+                    if str(k).lower() not in ("password", "passwd", "token", "secret", "authorization", "apikey", "api_key")}
+        if isinstance(value, list):
+            return [self._mcp_clean(v) for v in value]
+        if isinstance(value, str):
+            value = re.sub(r"(?i)(token|password|passwd|secret|api_key|apikey)=([^&\s]+)", r"\1=***", value)
+            if "://" in value:
+                try:
+                    u = urllib.parse.urlsplit(value.split()[0])
+                    host = ("[" + u.hostname + "]") if u.hostname and ":" in u.hostname else (u.hostname or "")
+                    port = (":" + str(u.port)) if u.port else ""
+                    value = urllib.parse.urlunsplit((u.scheme, host + port, u.path, "", ""))
+                except Exception:
+                    value = "***"
+            return value[:500]
+        return value
 
     def _mcp_devices(self) -> list:
         allowed = {
