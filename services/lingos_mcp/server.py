@@ -12,6 +12,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 from typing import Any
 
 SERVER_NAME = "lingos-tools"
@@ -20,12 +21,17 @@ PROTOCOL_VERSION = "2024-11-05"
 MAX_RESPONSE = 512 * 1024
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class LingosApi:
     def __init__(self) -> None:
         self.base = (os.environ.get("LINGOS_WEB_URL") or "http://127.0.0.1:8080").rstrip("/")
         self.token = os.environ.get("LINGOS_MCP_TOKEN", "").strip()
         self.timeout = 8.0
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.opener = build_opener(ProxyHandler({}), _NoRedirect())
 
     def _request(self, path: str, method: str = "GET", body: dict | None = None) -> dict:
         if not self.token:
