@@ -1009,12 +1009,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, gw.health() if gw is not None else {"state": "not-installed", "enabled": False})
             return
         if path == "/api/dsh/turn":
-            if not self._require("admin"):
+            usr = self._require("admin")
+            if not usr:
                 return
             from urllib.parse import parse_qs
             tid = (parse_qs(urllib.parse.urlsplit(self.path).query).get("id") or [""])[0]
             item = Handler.dsh_turns.get(tid)
-            if not item:
+            if not item or (item.get("username") not in (None, usr["username"]) and usr.get("role") != "admin"):
                 self._json(404, {"error": "turn not found"})
                 return
             self._json(200, item)
@@ -1846,17 +1847,25 @@ class Handler(BaseHTTPRequestHandler):
             if gw is not None and getattr(gw, "enabled", False):
                 if body.get("async") is True:
                     turn_id = secrets.token_urlsafe(18)
-                    Handler.dsh_turns[turn_id] = {"state": "running", "created": time.time() if "time" in globals() else 0}
-                    # bounded cleanup
-                    if len(Handler.dsh_turns) > 128:
-                        for k in list(Handler.dsh_turns)[:32]:
+                    username = str(_cu["username"] or "admin")
+                    now_ts = time.time()
+                    # expire only completed turns; never evict a running turn
+                    for k, v in list(Handler.dsh_turns.items()):
+                        if v.get("state") == "done" and now_ts - float(v.get("created") or 0) > 600:
                             Handler.dsh_turns.pop(k, None)
+                    if len(Handler.dsh_turns) > 128:
+                        for k, v in list(Handler.dsh_turns.items()):
+                            if v.get("state") == "done":
+                                Handler.dsh_turns.pop(k, None)
+                            if len(Handler.dsh_turns) <= 96:
+                                break
+                    Handler.dsh_turns[turn_id] = {"state": "running", "created": now_ts, "username": username}
 
                     def _work():
                         try:
-                            Handler.dsh_turns[turn_id] = {"state": "done", "result": gw.chat(text, session_id="dsh:" + str(_cu["username"] or "admin"))}
+                            Handler.dsh_turns[turn_id] = {"state": "done", "created": now_ts, "username": username, "result": gw.chat(text, session_id="dsh:" + username)}
                         except Exception as exc:  # noqa: BLE001
-                            Handler.dsh_turns[turn_id] = {"state": "done", "result": {"ok": False, "code": "DSH_ERROR", "message": str(exc)[:300]}}
+                            Handler.dsh_turns[turn_id] = {"state": "done", "created": now_ts, "username": username, "result": {"ok": False, "code": "DSH_ERROR", "message": str(exc)[:300]}}
 
                     threading.Thread(target=_work, daemon=True).start()
                     self._json(202, {"ok": True, "async": True, "turn_id": turn_id})

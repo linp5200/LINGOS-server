@@ -213,8 +213,9 @@ def _float(name: str, default: float, low: float, high: float) -> float:
 
 def _safe_error(exc: BaseException) -> str:
     text = f"{type(exc).__name__}: {exc}"[:500]
-    text = re.sub(r"sk-[A-Za-z0-9_-]+", "sk-***", text)
+    text = re.sub(r"(?:sk|dsk)-[A-Za-z0-9_-]+", "sk-***", text)
     text = re.sub(r"Bearer\s+\S+", "Bearer ***", text)
+    text = re.sub(r"(?i)(DEEPSEEK_API_KEY\s*=\s*)\S+", r"\1***", text)
     return text
 
 
