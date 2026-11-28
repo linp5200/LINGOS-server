@@ -26,6 +26,50 @@ ask_yn() { # prompt default-N
   case "${a:-N}" in y|Y|yes|YES) return 0;; *) return 1;; esac
 }
 
+
+node_ok() {
+  command -v node >/dev/null 2>&1 || return 1
+  node -e 'const a=process.versions.node.split(".").map(Number),b=process.argv[1].split(".").map(Number); for(let i=0;i<3;i++){if(a[i]>b[i])process.exit(0);if(a[i]<b[i])process.exit(1)}' "$1"
+}
+
+ensure_node() {
+  local need="$1" arch url tmp
+  if node_ok "$need"; then NODE_BIN="$(command -v node)"; NPM_BIN="$(command -v npm)"; return 0; fi
+  case "$ARCH" in aarch64) arch=arm64;; *) arch=x64;; esac
+  url="https://nodejs.org/dist/v${need}/node-v${need}-linux-${arch}.tar.xz"
+  tmp="$TMP/node.tar.xz"
+  log "下载 Node ${need}: $url"
+  fetch "$url" "$tmp" || return 1
+  mkdir -p "$ROOT/state/toolchain"
+  tar -xJf "$tmp" -C "$ROOT/state/toolchain" || return 1
+  NODE_DIR="$(find "$ROOT/state/toolchain" -maxdepth 1 -type d -name "node-v${need}-*" | head -1)"
+  [ -x "$NODE_DIR/bin/node" ] || return 1
+  NODE_BIN="$NODE_DIR/bin/node"; NPM_BIN="$NODE_DIR/bin/npm"
+  export PATH="$NODE_DIR/bin:$PATH"
+}
+
+install_dsh_npm() {
+  local dver="$1" nver="$2" sver="$3" spec="$4" base="$ROOT/state/dsh"
+  ensure_node "$nver" || die "Node $nver 不可用，无法安装 DSH"
+  mkdir -p "$base/npm" "$base/home" "$base/bin" "$ROOT/etc"
+  log "npm install $spec"
+  (cd "$base/npm" && "$NPM_BIN" install --no-audit --no-fund "$spec") || die "DSH npm 安装失败"
+  cat > "$base/bin/dsh" <<WRAP
+#!/bin/sh
+exec "$NODE_BIN" "$base/npm/node_modules/@deepseek-ai/dsh/lib/bin.js" "\$@"
+WRAP
+  chmod 755 "$base/bin/dsh"
+  if [ ! -x "$base/venv/bin/python" ]; then python3 -m venv "$base/venv"; fi
+  "$base/venv/bin/pip" install -q --no-cache-dir "deepseek-harness-sdk==${sver}" || die "Python SDK 安装失败"
+  cat > "$ROOT/etc/lingos.env" <<ENV
+LINGOS_AI_ENGINE=dsh
+LINGOS_DSH_HOME=$base/home
+LINGOS_DSH_BIN=$base/bin/dsh
+LINGOS_WEB_PYTHON=$base/venv/bin/python
+ENV
+  log "DSH ${dver} installed via npm; SDK ${sver}"
+}
+
 [ "$(id -u)" = "0" ] || die "需要 root（或 Termux proot 内 root）"
 case "$(uname -m)" in aarch64|arm64) ARCH=aarch64;; x86_64|amd64) ARCH=x86_64;; *) die "不支持架构 $(uname -m)";; esac
 
@@ -68,11 +112,14 @@ if [ -n "$DSH_URL" ]; then
   log "DSH ${DSH_VER} runtime"
   fetch "$DSH_URL" "$DSH_ASSET" || die "DSH runtime 下载失败"
 else
-  log "当前 Release 没有 DSH ${DSH_VER:-?} runtime 资产"
-  if [ "$ALLOW_LEGACY" != "1" ]; then
-    die "拒绝静默安装 legacy AI；设置 LINGOS_ALLOW_LEGACY=1 才允许仅装 LINGOS"
-  fi
-  log "LINGOS_ALLOW_LEGACY=1：仅安装 LINGOS，AI 走包内 legacy fallback"
+  log "当前 Release 没有 DSH ${DSH_VER:-?} 预构建 runtime；改用 npm/PyPI 动态安装"
+  read -r DSH_NODE DSH_SDK DSH_NPM < <(python3 - "$MANIFEST" "$DSH_VER" <<'PY'
+import json,sys
+m=json.load(open(sys.argv[1])); d=m.get('dsh',{}); v=sys.argv[2]
+print(d.get('node',{}).get(v,'22.23.2'), d.get('sdk',{}).get(v,'0.2.1rc2'), d.get('npm',{}).get(v,'@deepseek-ai/dsh@'+v))
+PY
+) || die "manifest 缺少 DSH 安装信息"
+  install_dsh_npm "$DSH_VER" "$DSH_NODE" "$DSH_SDK" "$DSH_NPM" || die "DSH 动态安装失败"
 fi
 
 tar -xzf "$TMP/$DL" -C "$TMP"

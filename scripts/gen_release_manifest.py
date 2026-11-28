@@ -28,6 +28,8 @@ manifest = {
         'default': compat.get('default'),
         'experimental': compat.get('experimental', []),
         'node': compat.get('node', {}),
+        'sdk': compat.get('sdk', {}),
+        'npm': compat.get('npm', {}),
         'source': compat.get('source', {}),
         'runtime': compat.get('runtime', {}),
     },
