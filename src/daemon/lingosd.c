@@ -42,12 +42,24 @@
 #include "ai_server_protocol.h"
 #include "cJSON.h"
 #include "safe_string.h"
+#include <sys/stat.h>
 #include "connection_handler.h"
 #include "../core/version.h"
 
-#define SOCKET_PATH DAEMON_SOCKET_PATH
+static char g_socket_path[512] = DAEMON_SOCKET_PATH;
+static char g_pid_path[512] = LINGOS_RUN_DIR "/lingosd.pid";
+#define SOCKET_PATH g_socket_path
 #define BUF_SIZE 16384
-#define PID_PATH LINGOS_RUN_DIR "/lingosd.pid"
+#define PID_PATH g_pid_path
+
+static void init_runtime_paths(void) {
+    const char *root = lingos_data_root();
+    char run_dir[512];
+    safe_snprintf(run_dir, sizeof(run_dir), "%s/run", root);
+    mkdir(run_dir, 0755);
+    safe_snprintf(g_socket_path, sizeof(g_socket_path), "%s/daemon.sock", run_dir);
+    safe_snprintf(g_pid_path, sizeof(g_pid_path), "%s/lingosd.pid", run_dir);
+}
 #define AI_SOCKET_PATH_FWD AI_SOCKET_PATH
 
 static void cleanup_on_exit(int sig) {
@@ -856,7 +868,8 @@ int main(int argc, char **argv) {
     int server_fd, client_fd;
     char buf[BUF_SIZE];
 
-    LOG_INFO_T("Lingosd", "Main", "Enter", "Starting LING OS Daemon");
+    init_runtime_paths();
+    LOG_INFO_T("Lingosd", "Main", "Enter", "Starting LING OS Daemon (root=%s)", lingos_data_root());
 
     signal(SIGINT, cleanup_on_exit);
     signal(SIGTERM, cleanup_on_exit);
