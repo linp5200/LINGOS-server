@@ -71,6 +71,11 @@ if [ -f tests/test_lingos_mcp.py ]; then
 else
     note "无 lingos_mcp 单测"
 fi
+if [ -f tests/test_lingos_snapshot.py ]; then
+    python3 tests/test_lingos_snapshot.py 2>/tmp/syntax.err || { bad "lingos_snapshot 单测"; cat /tmp/syntax.err; }
+else
+    note "无 lingos_snapshot 单测"
+fi
 
 note "== Desktop Entry =="
 while IFS= read -r f; do
