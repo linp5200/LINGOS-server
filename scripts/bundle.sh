@@ -211,14 +211,17 @@ if [ -z "${LINGOS_AI_ENGINE:-}" ]; then
         export LINGOS_AI_ENGINE=legacy
     fi
 fi
-# Pack-root execution: use the package directory as data root when installed
-# /LINGOS does not exist. This keeps portable extraction from writing to /.
-ROOT="${LINGOS_ROOT:-/LINGOS}"
+# C core still uses /LINGOS for daemon/config paths. Do not silently run a
+# half-installed bundle from the extraction directory.
 if [ "$DIR" != "/LINGOS" ] && [ ! -d /LINGOS ]; then
-    export LINGOS_ROOT="$DIR"
-    ROOT="$DIR"
-    echo "[start.sh] portable mode: LINGOS_ROOT=$DIR"
+    echo "LING OS 还未安装到 /LINGOS。请先运行：" >&2
+    echo "  ./install.sh" >&2
+    echo "然后：" >&2
+    echo "  cd /LINGOS && ./start.sh" >&2
+    echo "（直接运行包目录会因 /LINGOS/run 缺失而启动失败）" >&2
+    exit 2
 fi
+ROOT="${LINGOS_ROOT:-/LINGOS}"
 # 【0.4.3 先生裁决】数据根 = /LINGOS（config/state/data/models 全在这——沿用老配置）
 export LINGOS_VENV="$DIR/python"
 
