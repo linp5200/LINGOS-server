@@ -93,6 +93,7 @@ class CBridgeTest(unittest.TestCase):
         bridge = CBridge(Path(self.tmp))
         self.assertFalse(bridge.is_read_only("system.status.delete"))
         self.assertTrue(bridge.is_read_only("system.status"))
+        self.assertTrue(bridge.is_read_only("system.events"))
         bad = bridge.command("system.status", {"path": "/etc/passwd"})
         self.assertEqual(bad["code"], "BAD_ARGS")
 
