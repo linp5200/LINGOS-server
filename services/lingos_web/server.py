@@ -689,6 +689,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"events": self._mcp_clean(self.store.events(20))}
         if path == "/api/mcp/c_status":
             return self._mcp_clean(self.c_bridge.command("status", {}))
+        if path == "/api/mcp/c_events":
+            return self._mcp_clean(self.c_bridge.command("system.events", {}))
         return {"error": "not found"}
 
     def _mcp_device_request(self, body: dict) -> dict:
@@ -1115,7 +1117,7 @@ class Handler(BaseHTTPRequestHandler):
                     "c_bridge": self.c_bridge.health(),
                 })
                 return
-            if path not in ("/api/mcp/devices", "/api/mcp/security", "/api/mcp/events", "/api/mcp/c_status"):
+            if path not in ("/api/mcp/devices", "/api/mcp/security", "/api/mcp/events", "/api/mcp/c_status", "/api/mcp/c_events"):
                 self._json(404, {"error": "not found"})
                 return
             bucket.append(now_ts)

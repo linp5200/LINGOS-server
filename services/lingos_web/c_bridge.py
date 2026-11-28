@@ -24,7 +24,7 @@ READ_ONLY_COMMANDS = frozenset({
     "status", "perm.list", "fs.info", "system.status", "system.metrics",
     "ai.status", "security.perm_list", "system.metrics.full",
     "skills.list", "skill.list", "skills.categories", "skill.categories",
-    "skills.search", "skill.search",
+    "skills.search", "skill.search", "system.events",
 })
 MAX_BODY = 8 * 1024  # matches C http_server request buffer
 MAX_RESPONSE = 256 * 1024

@@ -29,6 +29,7 @@ class McpStdioContractTest(unittest.TestCase):
         names = {t["name"] for t in responses[1]["result"]["tools"]}
         self.assertTrue({"lingos_devices_list", "lingos_security_status", "lingos_events_recent", "lingos_c_status"} <= names)
         self.assertIn("lingos_device_control_request", names)
+        self.assertIn("lingos_c_events", names)
 
 
 if __name__ == "__main__":

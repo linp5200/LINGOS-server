@@ -76,6 +76,9 @@ class LingosApi:
     def health(self) -> dict:
         return self._request("/api/mcp/health")
 
+    def c_events(self) -> dict:
+        return self._request("/api/mcp/c_events")
+
     def device_request(self, device_id: str, cmd: str, args: dict) -> dict:
         return self._request("/api/mcp/device_request", "POST",
                              {"device_id": device_id, "cmd": cmd, "args": args})
@@ -121,6 +124,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
+        "name": "lingos_c_events",
+        "description": "Read the C event bus recent events (read-only, system.events).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
         "name": "lingos_c_status",
         "description": "Read C core status through the LING OS read-only bridge.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -153,6 +161,8 @@ def call_tool(name: str, args: dict | None) -> dict:
         return _text(api.device_request(device_id, cmd, args.get("args") if isinstance(args.get("args"), dict) else {}))
     if name == "lingos_health":
         return _text(api.health())
+    if name == "lingos_c_events":
+        return _text(api.c_events())
     if name == "lingos_c_status":
         return _text(api.c_status())
     raise ValueError(f"unknown tool: {name}")
