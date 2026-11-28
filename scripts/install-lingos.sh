@@ -101,6 +101,21 @@ DSH_VER="$(python3 - "$MANIFEST" <<'PY'
 import json,sys; print(json.load(open(sys.argv[1])).get('dsh',{}).get('default',''))
 PY
 )"
+# Experimental DSH is opt-in and never selected silently.
+if [ -t 0 ] && [ -z "${LINGOS_EXPERIMENTAL:-}" ]; then
+  EXP="$(python3 - "$MANIFEST" <<'PY'
+import json,sys
+print(','.join(json.load(open(sys.argv[1])).get('dsh',{}).get('experimental',[])))
+PY
+)"
+  if [ -n "$EXP" ]; then
+    FIRST="${EXP%%,*}"
+    if ask_yn "检测到实验性 DSH ${FIRST}（尚未完成 LINGOS 回归）。是否尝试？"; then
+      DSH_VER="$FIRST"
+    fi
+  fi
+fi
+if [ -n "${LINGOS_EXPERIMENTAL:-}" ]; then DSH_VER="$LINGOS_EXPERIMENTAL"; fi
 DSH_URL="$(python3 - "$MANIFEST" "$ARCH" "$DSH_VER" <<'PY'
 import json,sys
 m=json.load(open(sys.argv[1])); d=m.get('dsh',{}).get('runtime',{}).get(sys.argv[3],{}).get(sys.argv[2])
