@@ -2577,7 +2577,7 @@ def main() -> int:
         Handler.mcp_clients = {str(k): str(v)[:64] for k, v in raw_clients.items() if isinstance(v, str)} if isinstance(raw_clients, dict) else {}
     except Exception:
         Handler.mcp_clients = {}
-    if Handler.dsh_gateway is not None:
+    if Handler.dsh_gateway is not None and getattr(Handler.dsh_gateway, "enabled", False):
         Handler.dsh_gateway.prewarm()
         try:
             from ai_socket_bridge import start as start_ai_bridge
