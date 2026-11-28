@@ -21,6 +21,26 @@ def _reply(conn: socket.socket, obj: dict) -> None:
     conn.sendall((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
+def _auth_call(payload: dict, timeout: float = 5.0) -> dict:
+    path = os.environ.get("LINGOS_AUTH_SOCKET", "/LINGOS/run/auth.sock")
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(timeout)
+        s.connect(path)
+        s.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+        data = b""
+        while b"\n" not in data and len(data) < 65536:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        s.close()
+        value = json.loads(data.decode("utf-8", "replace").splitlines()[0])
+        return value if isinstance(value, dict) else {"status": "error", "msg": "bad auth response"}
+    except Exception as exc:
+        return {"status": "error", "msg": str(exc)[:200]}
+
+
 def _peer_ok(conn: socket.socket) -> bool:
     if not hasattr(socket, "SO_PEERCRED"):
         return False
@@ -65,6 +85,20 @@ def _handle(gateway, conn: socket.socket) -> None:
                 continue
             if cmd == "system_info":
                 _reply(conn, {"status": "ok", "content": json.dumps({"engine": "dsh"})})
+                continue
+            if cmd == "auth_pending":
+                out = _auth_call({"cmd": "pending"})
+                rid = out.get("request_id") or out.get("req_id") or ""
+                _reply(conn, {"status": "ok" if out.get("status") == "ok" else "error",
+                              "request_id": rid, "req_id": rid, "has_pending": bool(rid),
+                              "msg": out.get("msg") or out.get("message") or ""})
+                continue
+            if cmd == "auth_respond":
+                decision = str(req.get("decision") or "").lower()
+                action = "approve" if decision in ("approve", "approved", "yes", "ok", "allow", "always") else "reject"
+                out = _auth_call({"cmd": action, "request_id": req.get("request_id") or req.get("req_id") or ""})
+                _reply(conn, {"status": "ok" if out.get("status") == "ok" else "error",
+                              "decision": action, "msg": out.get("msg") or out.get("message") or ""})
                 continue
             if cmd not in ("nook_ask", "nook_ask_stream"):
                 _reply(conn, {"status": "error", "content": "unsupported cmd: " + cmd[:40]})
