@@ -1057,6 +1057,20 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"events": self.store.events()})
             return
+        if path == "/api/mcp/pending":
+            usr = self._require("admin")
+            if not usr:
+                return
+            now_ts = time.time()
+            items = []
+            for pid, item in list(Handler.mcp_pending.items()):
+                if now_ts - float(item.get("created") or 0) > 120:
+                    Handler.mcp_pending.pop(pid, None)
+                    continue
+                items.append({"pending_id": pid, "device_id": item.get("device_id"),
+                              "cmd": item.get("cmd"), "created": item.get("created")})
+            self._json(200, {"pending": items})
+            return
         if path.startswith("/api/mcp/"):
             if not str(getattr(Handler, "mcp_token", "") or ""):
                 self._json(503, {"error": "mcp_not_configured"})

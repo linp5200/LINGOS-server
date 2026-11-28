@@ -204,6 +204,14 @@ class WebTest(unittest.TestCase):
             st, _ = self.req("POST", "/api/c/cmd", {"cmd": "status", "args": {}},
                              extra_headers={"Authorization": "Bearer mcp-secret"})
             self.assertIn(st, (401, 403))
+            # pending list is admin-only and contains the created request
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            pending_item = {"device_id": "write.light", "cmd": "off", "args": {}, "created": __import__("time").time()}
+            server.Handler.mcp_pending["pending-test"] = pending_item
+            st, raw = self.req("GET", "/api/mcp/pending")
+            self.assertEqual(st, 200)
+            self.assertTrue(any(x["pending_id"] == "pending-test" for x in json.loads(raw)["pending"]))
+            server.Handler.mcp_pending.pop("pending-test", None)
             # per-client token identity is recorded in MCP audit
             server.Handler.mcp_clients = {"client-token": "alice-laptop"}
             WebTest.cookie = ""
