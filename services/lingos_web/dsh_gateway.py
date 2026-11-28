@@ -150,11 +150,15 @@ class DshGateway:
             watchdog = threading.Timer(self.turn_budget, self._abort_runtime, args=(generation, session_id))
             watchdog.daemon = True
             watchdog.start()
+            hard_watchdog = threading.Timer(self.turn_budget * 2.0, self._abort_runtime, args=(generation, None))
+            hard_watchdog.daemon = True
+            hard_watchdog.start()
             timed_out = False
             try:
                 result = self._harness.run(text, session_id=session_id)
             finally:
                 watchdog.cancel()
+                hard_watchdog.cancel()
                 self._active_sessions.discard(session_id)
                 timed_out = session_id in self._timed_out_sessions
                 self._timed_out_sessions.discard(session_id)
@@ -235,7 +239,7 @@ def _safe_error(exc: BaseException) -> str:
     text = f"{type(exc).__name__}: {exc}"[:500]
     text = re.sub(r"(?:sk|dsk)-[A-Za-z0-9_-]+", "sk-***", text)
     text = re.sub(r"Bearer\s+\S+", "Bearer ***", text)
-    text = re.sub(r"(?i)(DEEPSEEK_API_KEY\s*=\s*)\S+", r"\1***", text)
+    text = re.sub(r"(?i)((?:DEEPSEEK|OPENAI|OLLAMA|ANTHROPIC|GEMINI)_API_KEY\s*=\s*)\S+", r"\1***", text)
     return text
 
 
