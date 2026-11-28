@@ -2368,6 +2368,8 @@ def main() -> int:
     Handler.c_bridge = CBridge(root)
     Handler.dsh_gateway = DshGateway(root) if DshGateway is not None else None
     Handler.mcp_token = os.environ.get("LINGOS_MCP_TOKEN", "").strip()
+    if Handler.dsh_gateway is not None:
+        Handler.dsh_gateway.prewarm()
     Handler.manager = DeviceManager(store)
     Handler.web_dir = web
     Handler.lan = args.lan

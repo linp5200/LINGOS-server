@@ -120,6 +120,12 @@ class DshGateway:
                 self._fail_until = time.time() + 10.0
                 return False
 
+    def prewarm(self) -> None:
+        """Start the shared runtime in the background so the first turn does not pay 100s+."""
+        if not self.enabled:
+            return
+        threading.Thread(target=self._ensure, daemon=True).start()
+
     def health(self) -> dict:
         stale = False
         if self._harness is not None:
