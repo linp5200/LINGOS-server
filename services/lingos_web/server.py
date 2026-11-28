@@ -1018,8 +1018,10 @@ class Handler(BaseHTTPRequestHandler):
             if not item or item.get("username") != usr["username"]:
                 self._json(404, {"error": "turn not found"})
                 return
+            if item.get("state") == "running" and time.time() - float(item.get("created") or 0) > 600:
+                item = {"state": "done", "result": {"ok": False, "code": "DSH_TIMEOUT", "message": "turn expired"}, "created": item.get("created", 0), "username": item.get("username")}
+                Handler.dsh_turns[tid] = item
             self._json(200, item)
-            return
             return
         if path == "/api/c/pair":
             if not self._require("admin"):

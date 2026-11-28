@@ -216,10 +216,16 @@ class DshGateway:
 
 
 def _float(name: str, default: float, low: float, high: float) -> float:
-    try:
-        value = float(os.environ.get(name, str(default)))
-    except ValueError:
+    raw = os.environ.get(name)
+    if raw is None:
         return default
+    try:
+        value = float(raw)
+    except ValueError:
+        sys.stderr.write(f"{name}={raw!r} is not numeric; using {default}\n")
+        return default
+    if value < low or value > high:
+        sys.stderr.write(f"{name}={value} out of range [{low}, {high}]; clamped\n")
     return max(low, min(high, value))
 
 
