@@ -683,7 +683,10 @@ class Handler(BaseHTTPRequestHandler):
         auth = self.headers.get("Authorization", "")
         if not auth.startswith("Bearer "):
             return False
-        return secrets.compare_digest(auth[7:].strip(), expected)
+        try:
+            return secrets.compare_digest(auth[7:].strip().encode("utf-8"), expected.encode("utf-8"))
+        except Exception:
+            return False
 
     def _root_ok(self) -> bool:
         expected = self.store.setting_get("root_key_hash", "")
@@ -1419,6 +1422,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"devices": r, "count": len(r)})
             return
         if path.startswith("/api/devices/") and path.endswith("/command"):
+            if usr["role"] != "admin":
+                self._json(403, {"error": "admin required"})
+                return
             dev_id = path[len("/api/devices/"):-len("/command")].strip("/")
             r = self.manager.command(dev_id, str(body.get("cmd") or ""), body.get("args") or {}) if self.manager else None
             if r is None:
@@ -2254,14 +2260,16 @@ class Handler(BaseHTTPRequestHandler):
     def _mcp_clean(self, value):
         if isinstance(value, dict):
             return {k: self._mcp_clean(v) for k, v in value.items()
-                    if str(k).lower() not in ("password", "passwd", "token", "secret", "authorization", "apikey", "api_key")}
+                    if not any(x in str(k).lower() for x in ("password", "passwd", "token", "secret", "authorization", "apikey", "api_key", "auth", "cookie", "session", "credential", "private_key"))}
         if isinstance(value, list):
             return [self._mcp_clean(v) for v in value]
         if isinstance(value, str):
-            value = re.sub(r"(?i)(token|password|passwd|secret|api_key|apikey)=([^&\s]+)", r"\1=***", value)
-            if "://" in value:
+            value = re.sub(r"(?i)(token|password|passwd|secret|api_key|apikey|auth|cookie|session|credential|private_key)\s*[=:]\s*([^&\s,}]+)", r"\1=***", value)
+            value = re.sub(r"(?i)Bearer\s+\S+", "Bearer ***", value)
+            stripped = value.strip()
+            if re.match(r"^(https?|rtsp|rtmp|onvif)://\S+$", stripped):
                 try:
-                    u = urllib.parse.urlsplit(value.split()[0])
+                    u = urllib.parse.urlsplit(stripped)
                     host = ("[" + u.hostname + "]") if u.hostname and ":" in u.hostname else (u.hostname or "")
                     port = (":" + str(u.port)) if u.port else ""
                     value = urllib.parse.urlunsplit((u.scheme, host + port, u.path, "", ""))
@@ -2285,9 +2293,16 @@ class Handler(BaseHTTPRequestHandler):
                 if key not in raw:
                     continue
                 value = raw[key]
+                if key in ("stream", "snapshot"):
+                    if not isinstance(value, str) or "@" in value:
+                        state[key] = "***"
+                        continue
+                    if "://" not in value:
+                        state[key] = "***"
+                        continue
                 if isinstance(value, str):
                     value = value[:300]
-                    if "://" in value:
+                    if "://" in value and not any(ch.isspace() for ch in value):
                         try:
                             u = urllib.parse.urlsplit(value)
                             host = ("[" + u.hostname + "]") if u.hostname and ":" in u.hostname else (u.hostname or "")

@@ -193,6 +193,18 @@ class WebTest(unittest.TestCase):
             server.Handler.mcp_token = old
             WebTest.cookie = old_cookie
 
+    def test_14d_device_audit_redacts_args(self):
+        self.store.add_device("audit.light", "审计灯", "light", "virtual", 1, {"on": False})
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        st, _ = self.req("POST", "/api/devices/audit.light/command",
+                         {"cmd": "on", "args": {"password": "hunter2", "token": "tok-abc"}})
+        self.assertEqual(st, 200)
+        events = self.store.events(20)
+        detail = next((e["detail"] for e in events if e["kind"] == "device"), "")
+        self.assertIn("args_sha256=", detail)
+        self.assertNotIn("hunter2", detail)
+        self.assertNotIn("tok-abc", detail)
+
     def test_14b_dsh_turn_owner_and_async(self):
         class FakeGw:
             enabled = True
