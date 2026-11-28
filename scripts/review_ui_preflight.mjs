@@ -156,7 +156,7 @@ try {
   let gitRev = ''
   try { gitRev = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: process.cwd(), encoding: 'utf8' }).trim() } catch {}
   const report = {
-    ok: pageErrors.length === 0,
+    ok: pageErrors.length === 0 && errors.length === 0,
     inputHash,
     gitRev,
     browser: browserMode,
@@ -171,6 +171,7 @@ try {
     console.error(`page errors: ${pageErrors.length}`)
     process.exitCode = 1
   } else {
+    if (errors.length) console.error(`browser fallback/errors: ${errors.join(' | ')}`)
     console.log(`preflight ok: ${browserMode}, ${results.length} renders -> ${out}`)
   }
 } catch (error) {

@@ -28,7 +28,7 @@ PLAYWRIGHT_BROWSERS_PATH=... 与主代理一致
 --use-gl=swiftshader
 ```
 
-### 新增 `scripts/review_ui_preflight.py`
+### 新增 `scripts/review_ui_preflight.mjs`
 
 职责：
 

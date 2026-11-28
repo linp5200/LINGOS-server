@@ -54,6 +54,7 @@ def main() -> int:
 
     profile = os.environ.get("DSH_PROFILE", "sdk-minimal")
     started = time.monotonic()
+    harness = None
     try:
         harness = DeepSeekHarness(
             dsh_home=home,
@@ -77,6 +78,12 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"FAIL {type(exc).__name__}: {exc}")
         return 1
+    finally:
+        if harness is not None:
+            try:
+                harness.close()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":

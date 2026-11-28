@@ -1831,7 +1831,7 @@ class Handler(BaseHTTPRequestHandler):
             if gw is not None and getattr(gw, "enabled", False):
                 res = gw.chat(text, session_id="dsh:" + str(_cu["username"] or "admin"))
                 if not res.get("ok"):
-                    self._json(503, {"error": "ai_unavailable", "code": res.get("code"), "detail": res.get("message", "")})
+                    self._json(503, {"error": "ai_unavailable", "code": res.get("code"), "detail": res.get("message", ""), "retryable": bool(res.get("retryable"))})
                     return
                 self._json(200, {"reply": res.get("reply", ""), "session_id": res.get("session_id")})
                 return

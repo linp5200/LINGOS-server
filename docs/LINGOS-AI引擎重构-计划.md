@@ -34,7 +34,7 @@
 
 - 新增 `tests/fixtures/ai_transcripts/*.jsonl`：从当前 `ai.sock`/`/api/chat` 抓 10–20 条代表性会话。
 - 新增 `scripts/ai_baseline_capture.py`：只读抓取，不写生产会话。
-- 新增 `scripts/review_ui_preflight.py`：
+- 新增 `scripts/review_ui_preflight.mjs`：
   - 固定 `PLAYWRIGHT_BROWSERS_PATH`；
   - 检测 Chromium/Firefox 可执行文件；
   - 390×844、1440×900、dark、reduced-motion 自检；
