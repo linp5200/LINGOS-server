@@ -52,6 +52,7 @@ class DshGateway:
         self._fail_until = 0.0
         self._generation = 0
         self._active_sessions = set()
+        self._timed_out_sessions = set()
 
     # ---------- lifecycle ----------
     def _load_sdk(self):
@@ -146,7 +147,7 @@ class DshGateway:
         try:
             generation = self._generation
             self._active_sessions.add(session_id)
-            watchdog = threading.Timer(self.turn_budget, self._abort_runtime, args=(generation,))
+            watchdog = threading.Timer(self.turn_budget, self._abort_runtime, args=(generation, session_id))
             watchdog.daemon = True
             watchdog.start()
             try:
@@ -154,6 +155,9 @@ class DshGateway:
             finally:
                 watchdog.cancel()
                 self._active_sessions.discard(session_id)
+            if session_id in self._timed_out_sessions:
+                self._timed_out_sessions.discard(session_id)
+                return {"ok": False, "code": "DSH_TIMEOUT", "message": "turn budget exceeded", "retryable": True}
             reason = result.finish_reason
             if reason != "completed":
                 err = _last_error_event(result.events)
@@ -181,10 +185,18 @@ class DshGateway:
         finally:
             lock.release()
 
-    def _abort_runtime(self, generation: int | None = None) -> None:
-        """Close the shared runtime; unblocks a stuck Session.run with TransportClosedError."""
+    def _abort_runtime(self, generation: int | None = None, session_id: str | None = None) -> None:
+        """Close the shared runtime; unblocks a stuck Session.run with TransportClosedError.
+
+        If other sessions are in flight, mark only this session as timed out: the
+        public SDK has no per-turn cancel, and tearing down the shared runtime
+        would fail every other conversation.
+        """
         with self._lock:
             if generation is not None and generation != self._generation:
+                return
+            if session_id is not None and len(self._active_sessions) > 1:
+                self._timed_out_sessions.add(session_id)
                 return
             if self._harness is not None:
                 try:

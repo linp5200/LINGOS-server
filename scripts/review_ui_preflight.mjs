@@ -11,7 +11,7 @@
  *   node scripts/review_ui_preflight.mjs --input /abs/path/page.html --out /abs/out
  *   node scripts/review_ui_preflight.mjs --input http://127.0.0.1:18085/preview
  */
-import { mkdir, writeFile, readFile } from 'node:fs/promises'
+import { mkdir, writeFile, readFile, rename } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -41,7 +41,15 @@ function loadPlaywright() {
 
 function arg(name, fallback = '') {
   const index = process.argv.indexOf(`--${name}`)
-  return index >= 0 && process.argv[index + 1] ? process.argv[index + 1] : fallback
+  if (index < 0) return fallback
+  const value = process.argv[index + 1]
+  return value && !value.startsWith('--') ? value : fallback
+}
+
+async function atomicJson(file, value) {
+  const temp = `${file}.tmp-${process.pid}`
+  await writeFile(temp, JSON.stringify(value, null, 2))
+  await rename(temp, file)
 }
 
 const input = arg('input')
@@ -137,6 +145,7 @@ try {
         if (message.type() === 'error') pageErrors.push(`${theme}/${viewport.name} console: ${message.text()}`)
       })
       await page.goto(urlOf(input), { waitUntil: 'load', timeout: 30000 })
+      await page.waitForSelector('#content, .page, main', { timeout: 10000 }).catch(() => {})
       await page.evaluate((nextTheme) => {
         document.documentElement.dataset.theme = nextTheme
         try { localStorage.setItem('lo-dsh-theme', nextTheme) } catch {}
@@ -166,7 +175,7 @@ try {
     errors,
     results,
   }
-  await writeFile(path.join(out, 'metrics.json'), JSON.stringify(report, null, 2))
+  await atomicJson(path.join(out, 'metrics.json'), report)
   if (pageErrors.length) {
     console.error(`page errors: ${pageErrors.length}`)
     process.exitCode = 1
@@ -176,7 +185,7 @@ try {
   }
 } catch (error) {
   errors.push(String(error?.stack || error))
-  await writeFile(path.join(out, 'metrics.json'), JSON.stringify({ ok: false, browser: browserMode, input: urlOf(input), errors, pageErrors: errors }, null, 2))
+  await atomicJson(path.join(out, 'metrics.json'), { ok: false, browser: browserMode, input: urlOf(input), errors, pageErrors: errors })
   console.error(`preflight failed: ${String(error?.message || error)}`)
   process.exitCode = 1
 } finally {
