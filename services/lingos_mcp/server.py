@@ -73,6 +73,9 @@ class LingosApi:
     def c_status(self) -> dict:
         return self._request("/api/mcp/c_status")
 
+    def health(self) -> dict:
+        return self._request("/api/mcp/health")
+
     def device_request(self, device_id: str, cmd: str, args: dict) -> dict:
         return self._request("/api/mcp/device_request", "POST",
                              {"device_id": device_id, "cmd": cmd, "args": args})
@@ -113,6 +116,11 @@ TOOLS = [
         },
     },
     {
+        "name": "lingos_health",
+        "description": "Read LING OS Web / C bridge / DSH health (no secrets).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
         "name": "lingos_c_status",
         "description": "Read C core status through the LING OS read-only bridge.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -143,6 +151,8 @@ def call_tool(name: str, args: dict | None) -> dict:
         if not device_id or cmd not in ("on", "off", "unlock", "lock", "set"):
             raise ValueError("device_id/cmd required; cmd must be on/off/unlock/lock/set")
         return _text(api.device_request(device_id, cmd, args.get("args") if isinstance(args.get("args"), dict) else {}))
+    if name == "lingos_health":
+        return _text(api.health())
     if name == "lingos_c_status":
         return _text(api.c_status())
     raise ValueError(f"unknown tool: {name}")

@@ -19,6 +19,7 @@ class McpTest(unittest.TestCase):
         names = {t["name"] for t in listed["result"]["tools"]}
         self.assertIn("lingos_devices_list", names)
         self.assertIn("lingos_c_status", names)
+        self.assertIn("lingos_health", names)
 
     def test_unknown_method(self):
         out = mod.handle({"jsonrpc": "2.0", "id": 3, "method": "nope"})

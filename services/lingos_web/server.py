@@ -1090,6 +1090,15 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._json(200, self._mcp_device_request(body))
                 return
+            if path == "/api/mcp/health":
+                gw = getattr(self, "dsh_gateway", None)
+                self._json(200, {
+                    "web": "ok",
+                    "mcp": "ok",
+                    "dsh": gw.health() if gw is not None else {"state": "not-installed"},
+                    "c_bridge": self.c_bridge.health(),
+                })
+                return
             if path not in ("/api/mcp/devices", "/api/mcp/security", "/api/mcp/events", "/api/mcp/c_status"):
                 self._json(404, {"error": "not found"})
                 return
