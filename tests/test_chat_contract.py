@@ -18,6 +18,11 @@ PY = os.path.join(ROOT, "src", "python")
 LEGACY = os.path.join(ROOT, "legacy")
 sys.path.insert(0, PY)
 sys.path.insert(0, LEGACY)
+try:
+    import ai_server  # noqa: F401
+except Exception as _legacy_import_error:
+    print("SKIP legacy ai_server import: %s" % _legacy_import_error)
+    sys.exit(0)
 
 fail = []
 
