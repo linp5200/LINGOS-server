@@ -92,6 +92,8 @@ jobs:
           sed "s/^VERSION=.*/VERSION=\"${VERSION}\"/" scripts/install-lingos.sh > /tmp/release_files/install-lingos.sh
           chmod +x /tmp/release_files/install-lingos.sh
           (cd /tmp/release_files && sha256sum *.tar.gz > SHA256SUMS.txt)
+          python3 scripts/gen_release_manifest.py /tmp/release_files "$VERSION" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
           ls -la /tmp/release_files/
           du -sh /tmp/release_files/*
 
@@ -102,5 +104,6 @@ jobs:
             /tmp/release_files/*.tar.gz
             /tmp/release_files/install-lingos.sh
             /tmp/release_files/SHA256SUMS.txt
+            /tmp/release_files/lingos-release.json
           generate_release_notes: false
           overwrite_files: true

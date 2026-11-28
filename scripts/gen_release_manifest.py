@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Generate lingos-release.json from built release assets + DSH compat matrix."""
+import hashlib, json, os, sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+version = sys.argv[2]
+base = sys.argv[3].rstrip('/')
+compat = json.loads((Path(__file__).resolve().parent.parent / 'deploy' / 'dsh' / 'compat.json').read_text())
+assets = {}
+for f in root.glob('*.tar.gz'):
+    name = f.name
+    if '_aarch64_' in name:
+        arch = 'aarch64'
+    elif '_x86_64_' in name:
+        arch = 'x86_64'
+    else:
+        continue
+    assets.setdefault(arch, {})[name.split('_')[-1].replace('.tar.gz', '')] = {
+        'name': name, 'url': f'{base}/{name}',
+        'sha256': hashlib.sha256(f.read_bytes()).hexdigest(),
+        'size': f.stat().st_size,
+    }
+manifest = {
+    'version': version,
+    'assets': assets,
+    'dsh': {
+        'default': compat.get('default'),
+        'experimental': compat.get('experimental', []),
+        'node': compat.get('node', {}),
+        'source': compat.get('source', {}),
+        'runtime': compat.get('runtime', {}),
+    },
+}
+out = root / 'lingos-release.json'
+out.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
+print(out)
