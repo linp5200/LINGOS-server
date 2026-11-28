@@ -2581,7 +2581,7 @@ def main() -> int:
         Handler.dsh_gateway.prewarm()
         try:
             from ai_socket_bridge import start as start_ai_bridge
-            start_ai_bridge(Handler.dsh_gateway, os.environ.get("LINGOS_AI_SOCKET", "").strip())
+            start_ai_bridge(Handler.dsh_gateway, os.environ.get("LINGOS_AI_SOCKET", "/LINGOS/run/ai.sock").strip())
         except Exception as exc:
             print(f"ai socket bridge not started: {exc}", file=sys.stderr)
     Handler.manager = DeviceManager(store)
