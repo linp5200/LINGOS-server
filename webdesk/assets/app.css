@@ -1069,3 +1069,10 @@ section+section{margin-top:var(--space-6,24px)}
 
 .panel-block>h2{font-weight:var(--typography-body-lg-weight,600)}
 .view-head p{margin:var(--space-2,8px) 0 0}
+/* 0.18: persistent feature/help card (no fake data; links only) */
+.new-help{margin:12px 0}
+.help-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.help-item{display:flex;flex-direction:column;gap:3px;text-align:left;border:1px solid var(--line);border-radius:var(--r-m);padding:10px 12px;background:var(--surface);color:var(--ink);text-decoration:none;cursor:pointer;font:inherit}
+.help-item b{font-size:13px}.help-item span{color:var(--ink-2);font-size:12px;line-height:1.45}.help-item em{color:var(--accent);font-style:normal;font-size:12px;margin-top:2px}
+.help-item:hover{border-color:var(--accent)}
+@media(max-width:720px){.help-grid{grid-template-columns:1fr}}
