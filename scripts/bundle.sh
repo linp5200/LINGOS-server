@@ -143,6 +143,30 @@ else
     echo "!! 无 python3——跳过 venv（Python 层缺失）" >&2
 fi
 
+# ---------- 4b. LING OS Web Desktop / device manager / fallback AI ----------
+if [ -d "$ROOT/webdesk" ]; then
+    mkdir -p "$DEST/share/webdesk"
+    cp -a "$ROOT"/webdesk/* "$DEST/share/webdesk/" 2>/dev/null || true
+    echo "==> Web UI 已装入 share/webdesk/"
+fi
+if [ -d "$ROOT/services/lingos_web" ]; then
+    mkdir -p "$DEST/share/lingos_web"
+    cp -a "$ROOT"/services/lingos_web/*.py "$DEST/share/lingos_web/" 2>/dev/null || true
+    echo "==> LING OS Web server 已装入 share/lingos_web/"
+fi
+if [ -d "$ROOT/services/lingos_device" ]; then
+    mkdir -p "$DEST/share/lingos_device"
+    cp -a "$ROOT"/services/lingos_device/*.py "$DEST/share/lingos_device/" 2>/dev/null || true
+    echo "==> Device manager 已装入 share/lingos_device/"
+fi
+if [ -f "$ROOT/legacy/ai_server.py" ]; then
+    mkdir -p "$DEST/python/server"
+    cp -a "$ROOT/legacy/ai_server.py" "$DEST/python/server/" 2>/dev/null || true
+fi
+if [ -f "$ROOT/docs/LINGOS-0.18-用户引导.md" ]; then
+    cp -a "$ROOT/docs/LINGOS-0.18-用户引导.md" "$DEST/README-USER.md" 2>/dev/null || true
+fi
+
 # ---------- 5. 环境检查脚本（降级为验证：glibc 版本 + 报缺项） ----------
 cat > "$DEST/check_env.sh" <<'EOF'
 #!/usr/bin/env bash
