@@ -1,7 +1,7 @@
 # LING OS AI 引擎重构 · 开发与审查计划
 
 > 状态：讨论/计划阶段，未改代码。
-> 配套：`LINGOS-AI引擎重构-介绍.md`、`LINGOS-AI引擎重构-DSH使用计划.md`、`LINGOS-AI引擎重构-Superagent使用计划.md`。
+> 配套：`LINGOS-AI引擎重构-介绍.md`、`LINGOS-AI引擎重构-DSH使用计划.md`、`LINGOS-AI引擎重构-DSH源码与SDK策略.md`、`LINGOS-AI引擎重构-Superagent使用计划.md`。
 > 2026-11-28 修订：主路线改为直接使用 DSH Python SDK；本文件的流程、测试矩阵、审查清单继续有效，下面的“P1–P6 自研 Kernel”以 DSH 计划中的阶段为准。
 
 ## 1. 角色与职责
@@ -233,3 +233,10 @@ docs/review-artifacts/<phase>/<reviewer>/
 2. Python SDK 依赖 `pydantic`，runtime wheel 需构建/安装到 Termux。
 3. 自定义 bundle 的构建链（pnpm/tsdown）需固定产物。
 4. 是否保留旧语音 8088 为独立服务（建议保留）。
+
+
+## 13. 源码策略补充
+
+- DSH 为 MIT，可直接修改；默认采用 **SDK 协议 + 固定源码 + 少量补丁（L1）**，不第一天整仓 fork。
+- 补丁只针对已度量的流式、取消、启动、恢复、资源五类问题；每个补丁过 code/security 审查。
+- 详见 `LINGOS-AI引擎重构-DSH源码与SDK策略.md`。
