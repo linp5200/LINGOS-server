@@ -16,6 +16,9 @@
 ```bash
 export LINGOS_WEB_URL=http://127.0.0.1:8080
 export LINGOS_MCP_TOKEN=<专用只读 MCP token>
+# 可选：多客户端 token 映射（token -> 审计身份）
+export LINGOS_MCP_CLIENTS='{"token-a":"kitchen-panel","token-b":"phone"}'
+export LINGOS_MCP_CLIENT=phone
 # Web 服务进程也必须注入同一个 LINGOS_MCP_TOKEN，否则 /api/mcp/* 返回 503
 python3 services/lingos_mcp/server.py
 ```
