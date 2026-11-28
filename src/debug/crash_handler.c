@@ -176,9 +176,24 @@ void crash_handler_init(void) {
     char log_dir[512];
     safe_snprintf(log_dir, sizeof(log_dir), "%s/Debug/log", root);
 
-    if (mkdir(log_dir, 0755) != 0 && errno != EEXIST) {
-        LOG_ERROR_T("CrashHandler", "Init", "MkdirFail", "cannot create %s: %s",
-                    log_dir, strerror(errno));
+    /* mkdir -p semantics: a portable bundle may not have created its root yet. */
+    {
+        char tmp[512];
+        safe_strncpy(tmp, log_dir, sizeof(tmp));
+        for (char *p = tmp + 1; *p; p++) {
+            if (*p == '/') {
+                *p = '\0';
+                if (mkdir(tmp, 0755) != 0 && errno != EEXIST) {
+                    LOG_ERROR_T("CrashHandler", "Init", "MkdirFail", "cannot create %s: %s",
+                                tmp, strerror(errno));
+                }
+                *p = '/';
+            }
+        }
+        if (mkdir(tmp, 0755) != 0 && errno != EEXIST) {
+            LOG_ERROR_T("CrashHandler", "Init", "MkdirFail", "cannot create %s: %s",
+                        tmp, strerror(errno));
+        }
     }
 
     char timestamp[32];

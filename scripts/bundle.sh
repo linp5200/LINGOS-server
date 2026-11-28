@@ -179,8 +179,13 @@ fi
 #         无需污染环境；仅在 rpath 缺失的兜底场景才显式给出（且不导出给子进程）。
 # ============================================================
 export LINGOS_BUNDLED=1
+# Pack-root execution: use the package directory as data root when installed
+# /LINGOS does not exist. This keeps portable extraction from writing to /.
+if [ "$DIR" != "/LINGOS" ] && [ ! -d /LINGOS ]; then
+    export LINGOS_ROOT="$DIR"
+    echo "[start.sh] portable mode: LINGOS_ROOT=$DIR"
+fi
 # 【0.4.3 先生裁决】数据根 = /LINGOS（config/state/data/models 全在这——沿用老配置）
-# 不设 LINGOS_ROOT（代码默认 /LINGOS）；venv 位置显式给 active_repair 用
 export LINGOS_VENV="$DIR/python"
 
 # rpath 兜底：仅当二进制自身找不到库时才临时提供（子进程不受影响——

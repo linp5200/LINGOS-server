@@ -178,6 +178,12 @@ static void* ai_watchdog_thread_func(void *arg) {
 }
 
 static void start_ai_watchdog(void) {
+    const char *engine = getenv("LINGOS_AI_ENGINE");
+    if (!engine || strcmp(engine, "legacy") != 0) {
+        LOG_INFO_T("Main", "AIWatchdog", "Skip", "LINGOS_AI_ENGINE=%s; DSH owns AI, legacy watchdog disabled",
+                   engine ? engine : "dsh(default)");
+        return;
+    }
     if (g_ai_watchdog_running) return;
     g_ai_watchdog_stop = 0;
     if (pthread_create(&g_ai_watchdog_thread, NULL, ai_watchdog_thread_func, NULL) != 0) {
