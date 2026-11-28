@@ -1362,17 +1362,17 @@ class Handler(BaseHTTPRequestHandler):
             if self.manager is None:
                 self._json(503, {"error": "device manager unavailable"})
                 return
-            before = self.store.get_device(item["device_id"]) or {}
-            before_state = dict(before.get("state") or {})
             res = self.manager.command(item["device_id"], item["cmd"], item.get("args") or {})
-            after = self.store.get_device(item["device_id"]) or {}
-            changed = dict(after.get("state") or {}) != before_state
+            changed = res.get("changed") if isinstance(res, dict) else None
             digest = hashlib.sha256(json.dumps(item.get("args") or {}, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
             self.store.event("mcp", f"approved {item['device_id']} {item['cmd']} args_sha256={digest} changed={changed} by {usr['username']}")
             if not (res and res.get("ok")):
                 self._json(502, {"ok": False, "error": "device command failed", "device": res})
                 return
-            self._json(200 if changed else 409, {"ok": bool(changed), "changed": changed, "device": res})
+            if changed is False:
+                self._json(409, {"ok": False, "changed": False, "device": res})
+                return
+            self._json(200, {"ok": True, "changed": changed, "device": res})
             return
         if path == "/api/restore":
             usr = self._require("admin")
