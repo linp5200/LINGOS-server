@@ -1063,13 +1063,44 @@
     aiRequest(text);
   }
 
+  /** DSH 异步 turn：前端不占着 120s，改为轮询；避免超时后重发导致工具重放。 */
+  function aiPollTurn(turnId, time) {
+    var deadline = Date.now() + 300000;
+    var poll = function () {
+      api('/api/dsh/turn?id=' + encodeURIComponent(turnId), { timeout: 15000 }).then(function (q) {
+        if (q.ok && q.data && q.data.state === 'running' && Date.now() < deadline) {
+          setTimeout(poll, 1000);
+          return;
+        }
+        var send = $('#aiSend');
+        if (send) { send.disabled = false; send.classList.remove('is-busy'); }
+        var result = (q.data && q.data.result) || null;
+        if (!q.ok || !result) {
+          var n = $('#aiNotice');
+          if (n) { n.hidden = false; n.innerHTML = '<b>这次没问到</b><p>DSH 轮次状态不可用</p><button class="btn btn--sm" data-act="ai-retry">重试</button>'; }
+          return;
+        }
+        if (!result.ok) {
+          var n2 = $('#aiNotice');
+          if (n2) { n2.hidden = false; n2.innerHTML = '<b>这次没问到</b><p>' + esc(result.message || 'DSH 返回失败') + '</p><button class="btn btn--sm" data-act="ai-retry">重试</button>'; }
+          return;
+        }
+        aiMsgs.push({ who: 'bot', text: result.reply || '后台没有回话', time: time });
+        saveAi();
+        renderAiThread();
+      });
+    };
+    poll();
+  }
+
   /** 只发请求、不重复追加用户消息（重试用）。 */
   function aiRequest(text) {
     var now = new Date();
     var time = ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2);
     var send = $('#aiSend');
     if (send) { send.disabled = true; send.classList.add('is-busy'); }
-    api('/api/chat', { method: 'POST', body: { text: text }, timeout: 120000 }).then(function (r) {
+    api('/api/chat', { method: 'POST', body: { text: text, async: true }, timeout: 20000 }).then(function (r) {
+      if (r.status === 202 && r.data && r.data.turn_id) { aiPollTurn(r.data.turn_id, time); return; }
       if (send) { send.disabled = false; send.classList.remove('is-busy'); }
       if (!r.ok) {
         var code = r.data && r.data.error;
