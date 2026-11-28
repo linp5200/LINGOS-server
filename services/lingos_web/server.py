@@ -1170,11 +1170,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "keep-alive")
             self.end_headers()
             once = (q.get("once") or [""])[0] == "1"
+            with_events = (q.get("events") or [""])[0] == "1"
+            last_events = ""
             try:
                 for i in range(1 if once else 100):
                     payload = {"state": self.c_bridge.last_state, "health": self.c_bridge.health(),
                                "pairing": self.c_bridge.pairing()}
                     self.wfile.write(("event: c-status\ndata: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    if with_events:
+                        ev = self.c_bridge.command("system.events", {})
+                        snapshot = json.dumps(ev, ensure_ascii=False, sort_keys=True)
+                        if snapshot != last_events:
+                            self.wfile.write(("event: c-events\ndata: " + snapshot + "\n\n").encode("utf-8"))
+                            last_events = snapshot
                     self.wfile.flush()
                     if once:
                         break
