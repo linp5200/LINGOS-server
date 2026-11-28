@@ -132,10 +132,16 @@ class DshGateway:
         """Start the shared runtime in the background so the first turn does not pay 100s+."""
         if not self.enabled:
             return
-        threading.Thread(target=self._ensure, daemon=True).start()
+        def run():
+            if not self._ensure():
+                sys.stderr.write("AI: DSH prewarm failed: %s\n" % (self._last_error or "unknown"))
+            else:
+                sys.stderr.write("AI: DSH runtime ready (profile=%s)\n" % self.profile)
+        threading.Thread(target=run, daemon=True).start()
 
     def health(self) -> dict:
         configured = bool(self.home and Path(self.home).is_dir()
+                          and (Path(self.home) / "profiles").is_dir()
                           and self.bin and Path(self.bin).is_file() and os.access(self.bin, os.X_OK))
         stale = False
         if self._harness is not None:
@@ -144,10 +150,12 @@ class DshGateway:
                 stale = proc is not None and proc.poll() is not None
             except Exception:
                 stale = True
+        state = "stale" if stale else ("connected" if self._harness is not None else ("disabled" if not self.enabled else "idle"))
         return {
-            "state": "stale" if stale else ("connected" if self._harness is not None else ("disabled" if not self.enabled else "idle")),
+            "state": state,
             "enabled": self.enabled,
             "configured": configured,
+            "ready": bool(self.enabled and configured and self._harness is not None and not stale),
             "profile": self.profile,
             "started_at": self._started_at,
             "last_error": self._last_error,

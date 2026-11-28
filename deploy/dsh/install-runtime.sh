@@ -3,9 +3,10 @@
 # This intentionally does NOT vendor node_modules; point DSH_SOURCE at an
 # installed checkout (or replace the wrapper with a packaged dsh binary).
 set -eu
+umask 077
 ROOT="${LINGOS_ROOT:-/LINGOS}"
 SRC="${DSH_SOURCE:-/root/deepseek-harness-master}"
-HOME_SRC="${DSH_HOME_SEED:-/tmp/wp/dsh-home-full}"
+HOME_SRC="${DSH_HOME_SEED:-}"
 [ -d "$SRC" ] || { echo "DSH_SOURCE not found: $SRC" >&2; exit 1; }
 mkdir -p "$ROOT/bin" "$ROOT/state/dsh"
 cat > "$ROOT/bin/dsh" <<WRAP
@@ -14,8 +15,9 @@ cd "$SRC" || exit 1
 exec node --import tsx/esm apps/cli/src/bin.ts "\$@"
 WRAP
 chmod 755 "$ROOT/bin/dsh"
-if [ -d "$HOME_SRC" ] && [ ! -d "$ROOT/state/dsh/home/profiles" ]; then
+if [ -n "$HOME_SRC" ] && [ -d "$HOME_SRC" ] && [ ! -d "$ROOT/state/dsh/home/profiles" ]; then
   cp -a "$HOME_SRC/." "$ROOT/state/dsh/home/"
+  chmod -R go-rwx "$ROOT/state/dsh/home" 2>/dev/null || true
 fi
 mkdir -p "$ROOT/state/dsh/home"
 if [ ! -x "$ROOT/state/dsh/venv/bin/python" ]; then
