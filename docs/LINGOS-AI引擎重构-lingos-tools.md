@@ -15,7 +15,7 @@
 
 ```bash
 export LINGOS_WEB_URL=http://127.0.0.1:8080
-export LINGOS_MCP_TOKEN=<admin API token>
+export LINGOS_MCP_TOKEN=<专用只读 MCP token>
 python3 services/lingos_mcp/server.py
 ```
 
@@ -29,7 +29,8 @@ MCP 客户端发送 newline-delimited JSON-RPC：
 
 ## 安全
 
-- 仅接受 `LINGOS_MCP_TOKEN`；无 token fail-closed。
+- 仅接受专用 `LINGOS_MCP_TOKEN`，只可访问 `/api/mcp/*` 只读端点；它不能当 admin API token 用。
+- Web 侧用 `secrets.compare_digest` 校验；无 token fail-closed。
 - 只读工具；没有设备开关/写 C 命令。
 - 使用 `ProxyHandler({})`，不跟随用户代理。
 - 响应上限 512KB。

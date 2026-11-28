@@ -18,7 +18,6 @@ SERVER_NAME = "lingos-tools"
 SERVER_VERSION = "0.1.0"
 PROTOCOL_VERSION = "2024-11-05"
 MAX_RESPONSE = 512 * 1024
-ALLOWED_C_COMMANDS = {"status", "system.status", "system.metrics", "ai.status"}
 
 
 class LingosApi:
@@ -51,20 +50,20 @@ class LingosApi:
             raise RuntimeError(f"web unavailable: {exc.reason}") from exc
 
     def devices(self) -> list:
-        value = self._request("/api/devices")
+        value = self._request("/api/mcp/devices")
         devices = value.get("devices")
         return devices if isinstance(devices, list) else []
 
     def security(self) -> dict:
-        return self._request("/api/security")
+        return self._request("/api/mcp/security")
 
     def events(self, limit: int = 8) -> list:
-        value = self._request("/api/events")
+        value = self._request("/api/mcp/events")
         events = value.get("events")
         return events[:limit] if isinstance(events, list) else []
 
     def c_status(self) -> dict:
-        return self._request("/api/c/cmd", "POST", {"cmd": "status", "args": {}})
+        return self._request("/api/mcp/c_status")
 
 
 TOOLS = [

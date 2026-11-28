@@ -621,6 +621,7 @@ class Handler(BaseHTTPRequestHandler):
     store: Store
     web_dir: Path
     dsh_turns: dict = {}
+    mcp_token: str = ""
     lan: bool = False
     pair_code: str = ""
     chat_sock: str = ""
@@ -674,6 +675,15 @@ class Handler(BaseHTTPRequestHandler):
             if u:
                 return u
         return self.store.session_user(self._cookie())
+
+    def _mcp_ok(self) -> bool:
+        expected = str(getattr(Handler, "mcp_token", "") or "")
+        if not expected:
+            return False
+        auth = self.headers.get("Authorization", "")
+        if not auth.startswith("Bearer "):
+            return False
+        return secrets.compare_digest(auth[7:].strip(), expected)
 
     def _root_ok(self) -> bool:
         expected = self.store.setting_get("root_key_hash", "")
@@ -996,6 +1006,24 @@ class Handler(BaseHTTPRequestHandler):
             if not self._require():
                 return
             self._json(200, {"events": self.store.events()})
+            return
+        if path.startswith("/api/mcp/"):
+            if not self._mcp_ok():
+                self._json(401, {"error": "mcp token required"})
+                return
+            if path == "/api/mcp/devices":
+                self._json(200, {"devices": self.store.devices()})
+                return
+            if path == "/api/mcp/security":
+                self._json(200, self._security_state())
+                return
+            if path == "/api/mcp/events":
+                self._json(200, {"events": self.store.events(20)})
+                return
+            if path == "/api/mcp/c_status":
+                self._json(200, self.c_bridge.command("status", {}))
+                return
+            self._json(404, {"error": "not found"})
             return
         if path == "/api/c/health":
             if not self._require("admin"):
@@ -2271,6 +2299,7 @@ def main() -> int:
     Handler.store = store
     Handler.c_bridge = CBridge(root)
     Handler.dsh_gateway = DshGateway(root) if DshGateway is not None else None
+    Handler.mcp_token = os.environ.get("LINGOS_MCP_TOKEN", "").strip()
     Handler.manager = DeviceManager(store)
     Handler.web_dir = web
     Handler.lan = args.lan

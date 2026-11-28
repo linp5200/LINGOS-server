@@ -165,6 +165,25 @@ class WebTest(unittest.TestCase):
         conn.close()
         return st, body
 
+    def test_14c_mcp_scoped_token(self):
+        old = getattr(server.Handler, "mcp_token", "")
+        server.Handler.mcp_token = "mcp-secret"
+        old_cookie = getattr(WebTest, "cookie", "")
+        WebTest.cookie = ""
+        try:
+            st, raw = self.req("GET", "/api/mcp/devices")
+            self.assertEqual(st, 401)
+            st, raw = self.req("GET", "/api/mcp/devices", extra_headers={"Authorization": "Bearer mcp-secret"})
+            self.assertEqual(st, 200)
+            self.assertIn("devices", json.loads(raw))
+            # scoped token must not become an admin token
+            st, _ = self.req("POST", "/api/c/cmd", {"cmd": "status", "args": {}},
+                             extra_headers={"Authorization": "Bearer mcp-secret"})
+            self.assertIn(st, (401, 403))
+        finally:
+            server.Handler.mcp_token = old
+            WebTest.cookie = old_cookie
+
     def test_14b_dsh_turn_owner_and_async(self):
         class FakeGw:
             enabled = True
