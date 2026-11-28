@@ -173,9 +173,15 @@ def handle(message: dict) -> dict | None:
             negotiated = requested if requested in KNOWN_PROTOCOLS else PROTOCOL_VERSION
             return {"jsonrpc": "2.0", "id": request_id, "result": {
                 "protocolVersion": negotiated,
-                "capabilities": {"tools": {}},
+                "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             }}
+        if method == "resources/list":
+            return {"jsonrpc": "2.0", "id": request_id, "result": {"resources": []}}
+        if method == "resources/templates/list":
+            return {"jsonrpc": "2.0", "id": request_id, "result": {"resourceTemplates": []}}
+        if method == "prompts/list":
+            return {"jsonrpc": "2.0", "id": request_id, "result": {"prompts": []}}
         if method == "ping":
             return {"jsonrpc": "2.0", "id": request_id, "result": {}}
         if method == "tools/list":
