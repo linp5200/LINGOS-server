@@ -42,6 +42,23 @@ class ManagerWriteTest(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertFalse(res["changed"])
 
+    def test_ha_adapter_command_maps_service(self):
+        calls = []
+        class Store(FakeStore):
+            def setting_get(self, key, default=""):
+                return {"ha_url": "http://ha.invalid", "ha_token": "t"}.get(key, default)
+        store = Store({"id": "ha.light", "type": "light", "protocol": "ha", "state": {"entity_id": "light.kitchen"}})
+        adapter = mod.HomeAssistantAdapter(store)
+        def fake_req(path, method="GET", body=None):
+            calls.append((path, method, body))
+            return {"ok": True}
+        adapter._req = fake_req
+        res = adapter.command(store.dev, "on", {})
+        self.assertTrue(res["ok"])
+        self.assertEqual(calls[0][0], "/api/services/light/turn_on")
+        self.assertEqual(calls[0][2], {"entity_id": "light.kitchen"})
+        self.assertIn("last_cmd", res["state"])
+
     def test_adapter_without_state_reports_unknown(self):
         class NoState(mod.BaseAdapter):
             protocol = "nostate"
