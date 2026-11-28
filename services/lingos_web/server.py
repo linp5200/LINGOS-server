@@ -702,14 +702,21 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": False, "code": "NOT_FOUND", "message": "device not found"}
         dtype = str(dev.get("type") or "")
         allowed = {
-            "light": {"on", "off", "set"}, "camera": {"on", "off", "set"},
+            "light": {"on", "off", "toggle", "brightness"},
             "lock": {"lock", "unlock"}, "switch": {"on", "off"},
         }.get(dtype, set())
         if cmd not in allowed:
             return {"ok": False, "code": "BAD_CMD", "message": f"cmd not allowed for {dtype}"}
-        arg_keys = {"light": {"brightness", "color_temp"}, "camera": {"stream", "snapshot"}, "lock": set(), "switch": set()}.get(dtype, set())
-        if args and (not arg_keys or set(args) - arg_keys):
-            return {"ok": False, "code": "BAD_ARGS", "message": "args keys not allowed for device type"}
+        if cmd == "brightness":
+            try:
+                value = int(args.get("value"))
+            except (TypeError, ValueError):
+                return {"ok": False, "code": "BAD_ARGS", "message": "brightness value 0-100 required"}
+            if not 0 <= value <= 100:
+                return {"ok": False, "code": "BAD_ARGS", "message": "brightness value 0-100 required"}
+            args = {"value": value}
+        elif args:
+            return {"ok": False, "code": "BAD_ARGS", "message": "args not allowed for this cmd"}
         if any(isinstance(v, (dict, list)) for v in args.values()):
             return {"ok": False, "code": "BAD_ARGS", "message": "nested args not allowed"}
         now_ts = time.time()
@@ -1336,10 +1343,17 @@ class Handler(BaseHTTPRequestHandler):
             if self.manager is None:
                 self._json(503, {"error": "device manager unavailable"})
                 return
+            before = self.store.get_device(item["device_id"]) or {}
+            before_state = dict(before.get("state") or {})
             res = self.manager.command(item["device_id"], item["cmd"], item.get("args") or {})
+            after = self.store.get_device(item["device_id"]) or {}
+            changed = dict(after.get("state") or {}) != before_state
             digest = hashlib.sha256(json.dumps(item.get("args") or {}, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
-            self.store.event("mcp", f"approved {item['device_id']} {item['cmd']} args_sha256={digest} by {usr['username']}")
-            self._json(200, {"ok": bool(res and res.get("ok")), "device": res})
+            self.store.event("mcp", f"approved {item['device_id']} {item['cmd']} args_sha256={digest} changed={changed} by {usr['username']}")
+            if not (res and res.get("ok")):
+                self._json(502, {"ok": False, "error": "device command failed", "device": res})
+                return
+            self._json(200 if changed else 409, {"ok": bool(changed), "changed": changed, "device": res})
             return
         if path == "/api/restore":
             usr = self._require("admin")

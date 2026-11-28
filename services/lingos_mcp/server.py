@@ -108,7 +108,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "device_id": {"type": "string"},
-                "cmd": {"type": "string", "enum": ["on", "off", "unlock", "lock", "set"]},
+                "cmd": {"type": "string", "enum": ["on", "off", "toggle", "brightness", "lock", "unlock"]},
                 "args": {"type": "object", "additionalProperties": True},
             },
             "required": ["device_id", "cmd"],
@@ -148,8 +148,8 @@ def call_tool(name: str, args: dict | None) -> dict:
     if name == "lingos_device_control_request":
         device_id = str(args.get("device_id") or "")
         cmd = str(args.get("cmd") or "")
-        if not device_id or cmd not in ("on", "off", "unlock", "lock", "set"):
-            raise ValueError("device_id/cmd required; cmd must be on/off/unlock/lock/set")
+        if not device_id or cmd not in ("on", "off", "toggle", "brightness", "lock", "unlock"):
+            raise ValueError("device_id/cmd required; cmd must be on/off/toggle/brightness/lock/unlock")
         return _text(api.device_request(device_id, cmd, args.get("args") if isinstance(args.get("args"), dict) else {}))
     if name == "lingos_health":
         return _text(api.health())

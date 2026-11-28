@@ -208,6 +208,13 @@ class WebTest(unittest.TestCase):
             st, _ = self.req("POST", "/api/mcp/approve", {"pending_id": pending["pending_id"]})
             self.assertEqual(st, 200)
             self.assertTrue(self.store.get_device("write.light")["state"].get("on"))
+            # brightness is a real adapter command, not a silent no-op
+            st, raw = self.req("POST", "/api/mcp/device_request", {"device_id": "write.light", "cmd": "brightness", "args": {"value": 45}},
+                               extra_headers={"Authorization": "Bearer mcp-secret"})
+            brightness_pending = json.loads(raw)
+            st, _ = self.req("POST", "/api/mcp/approve", {"pending_id": brightness_pending["pending_id"]})
+            self.assertEqual(st, 200)
+            self.assertEqual(self.store.get_device("write.light")["state"].get("brightness"), 45)
             # scoped token must not become an admin token
             WebTest.cookie = ""
             st, _ = self.req("POST", "/api/c/cmd", {"cmd": "status", "args": {}},
