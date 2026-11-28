@@ -128,6 +128,8 @@ class DshGateway:
         threading.Thread(target=self._ensure, daemon=True).start()
 
     def health(self) -> dict:
+        configured = bool(self.home and Path(self.home).is_dir()
+                          and self.bin and Path(self.bin).is_file() and os.access(self.bin, os.X_OK))
         stale = False
         if self._harness is not None:
             try:
@@ -138,6 +140,7 @@ class DshGateway:
         return {
             "state": "stale" if stale else ("connected" if self._harness is not None else ("disabled" if not self.enabled else "idle")),
             "enabled": self.enabled,
+            "configured": configured,
             "profile": self.profile,
             "started_at": self._started_at,
             "last_error": self._last_error,

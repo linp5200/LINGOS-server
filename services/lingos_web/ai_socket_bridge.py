@@ -9,15 +9,33 @@ from __future__ import annotations
 import json
 import os
 import socket
+import struct
 import threading
 from pathlib import Path
+
+MAX_LINE = 64 * 1024
+MAX_CONNS = 4
 
 
 def _reply(conn: socket.socket, obj: dict) -> None:
     conn.sendall((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
+def _peer_ok(conn: socket.socket) -> bool:
+    if not hasattr(socket, "SO_PEERCRED"):
+        return True
+    try:
+        raw = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        _pid, uid, _gid = struct.unpack("3i", raw)
+        return uid == os.getuid()
+    except OSError:
+        return False
+
+
 def _handle(gateway, conn: socket.socket) -> None:
+    if not _peer_ok(conn):
+        conn.close()
+        return
     buf = b""
     conn.settimeout(60)
     while True:
@@ -28,6 +46,10 @@ def _handle(gateway, conn: socket.socket) -> None:
         if not chunk:
             return
         buf += chunk
+        if len(buf) > MAX_LINE:
+            _reply(conn, {"status": "error", "content": "request too large"})
+            conn.close()
+            return
         while b"\n" in buf:
             line, buf = buf.split(b"\n", 1)
             if not line.strip():
@@ -58,7 +80,7 @@ def _handle(gateway, conn: socket.socket) -> None:
                 if reply:
                     _reply(conn, {"type": "content", "delta": reply})
                 else:
-                    _reply(conn, {"type": "content", "delta": res.get("message") or "AI 不可用"})
+                    _reply(conn, {"type": "error", "message": res.get("message") or "AI 不可用"})
                 _reply(conn, {"type": "done"})
             elif res.get("ok"):
                 _reply(conn, {"status": "ok", "content": res.get("reply") or "", "events": []})
@@ -77,8 +99,9 @@ def start(gateway, path: str = "") -> socket.socket | None:
             pass
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         srv.bind(path)
-        os.chmod(path, 0o660)
-        srv.listen(8)
+        os.chmod(path, 0o600)
+        srv.listen(MAX_CONNS)
+        sem = threading.BoundedSemaphore(MAX_CONNS)
     except OSError:
         return None
 
@@ -88,7 +111,15 @@ def start(gateway, path: str = "") -> socket.socket | None:
                 conn, _ = srv.accept()
             except OSError:
                 return
-            threading.Thread(target=_handle, args=(gateway, conn), daemon=True).start()
+            if not sem.acquire(blocking=False):
+                conn.close()
+                continue
+            def run(c=conn):
+                try:
+                    _handle(gateway, c)
+                finally:
+                    sem.release()
+            threading.Thread(target=run, daemon=True).start()
 
     threading.Thread(target=loop, daemon=True).start()
     return srv

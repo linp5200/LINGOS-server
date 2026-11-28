@@ -870,6 +870,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {
                 "ok": True, "version": VERSION, "platform": sys.platform,
                 "lan": self.lan, "setup": self.store.user_count() == 0,
+                "ai": (lambda h: {"engine": "dsh", "enabled": h.get("enabled"), "ready": h.get("configured")})(
+                    self.dsh_gateway.health() if getattr(self, "dsh_gateway", None) else {}),
                 "time": iso(),
             })
             return

@@ -32,6 +32,8 @@ jobs:
         run: python3 tests/test_lingos_mcp.py
       - name: MCP stdio 契约
         run: python3 tests/test_lingos_mcp_contract.py
+      - name: legacy chat 契约
+        run: python3 tests/test_chat_contract.py
       - name: ai.sock 兼容桥
         run: python3 tests/test_ai_socket_bridge.py
       - name: 设备写语义

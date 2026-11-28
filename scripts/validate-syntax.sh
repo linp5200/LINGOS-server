@@ -76,6 +76,11 @@ if [ -f tests/test_lingos_mcp_contract.py ]; then
 else
     note "无 lingos_mcp 契约"
 fi
+if [ -f tests/test_chat_contract.py ]; then
+    python3 tests/test_chat_contract.py 2>/tmp/syntax.err || { bad "legacy chat 契约"; cat /tmp/syntax.err; }
+else
+    note "无 legacy chat 契约"
+fi
 if [ -f tests/test_ai_socket_bridge.py ]; then
     python3 tests/test_ai_socket_bridge.py 2>/tmp/syntax.err || { bad "ai.sock 桥"; cat /tmp/syntax.err; }
 else
