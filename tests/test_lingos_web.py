@@ -173,9 +173,18 @@ class WebTest(unittest.TestCase):
         try:
             st, raw = self.req("GET", "/api/mcp/devices")
             self.assertEqual(st, 401)
+            self.store.add_device("cam.test", "测试摄像头", "camera", "virtual", 1, {
+                "stream": "rtsp://user:pass@192.0.2.10/live?token=secret",
+                "apiKey": "should-not-leak", "on": True,
+            })
             st, raw = self.req("GET", "/api/mcp/devices", extra_headers={"Authorization": "Bearer mcp-secret"})
             self.assertEqual(st, 200)
-            self.assertIn("devices", json.loads(raw))
+            body = json.loads(raw)
+            self.assertIn("devices", body)
+            text = raw
+            self.assertNotIn("user:pass", text)
+            self.assertNotIn("token=secret", text)
+            self.assertNotIn("apiKey", text)
             # scoped token must not become an admin token
             st, _ = self.req("POST", "/api/c/cmd", {"cmd": "status", "args": {}},
                              extra_headers={"Authorization": "Bearer mcp-secret"})

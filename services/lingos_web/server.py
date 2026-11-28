@@ -2237,23 +2237,32 @@ class Handler(BaseHTTPRequestHandler):
             return False, f"AI 服务暂未连接（{e}）。"
 
     def _mcp_devices(self) -> list:
+        allowed = {
+            "on", "locked", "brightness", "temperature", "humidity", "battery",
+            "smoke", "motion", "contact", "level", "color_temp", "volume",
+            "muted", "position", "stream", "snapshot", "recording",
+        }
         out = []
         for d in self.store.devices():
             item = dict(d)
-            state = dict(item.get("state") or {})
-            for key in list(state):
-                if key.lower() in ("password", "token", "secret", "authorization"):
-                    state.pop(key, None)
+            raw = dict(item.get("state") or {})
+            state = {}
+            for key in allowed:
+                if key not in raw:
                     continue
-                value = state[key]
-                if isinstance(value, str) and "://" in value and "@" in value:
-                    try:
-                        u = urllib.parse.urlsplit(value)
-                        host = u.hostname or ""
-                        port = (":" + str(u.port)) if u.port else ""
-                        state[key] = urllib.parse.urlunsplit((u.scheme, host + port, u.path, u.query, u.fragment))
-                    except Exception:
-                        state[key] = "***"
+                value = raw[key]
+                if isinstance(value, str):
+                    value = value[:300]
+                    if "://" in value:
+                        try:
+                            u = urllib.parse.urlsplit(value)
+                            host = ("[" + u.hostname + "]") if u.hostname and ":" in u.hostname else (u.hostname or "")
+                            port = (":" + str(u.port)) if u.port else ""
+                            # drop query/fragment: stream URLs often carry tokens there
+                            value = urllib.parse.urlunsplit((u.scheme, host + port, u.path, "", ""))
+                        except Exception:
+                            value = "***"
+                state[key] = value
             item["state"] = state
             out.append(item)
         return out
