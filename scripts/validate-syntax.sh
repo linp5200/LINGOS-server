@@ -76,6 +76,11 @@ if [ -f tests/test_lingos_mcp_contract.py ]; then
 else
     note "无 lingos_mcp 契约"
 fi
+if [ -f tests/test_lingos_device_manager.py ]; then
+    python3 tests/test_lingos_device_manager.py 2>/tmp/syntax.err || { bad "device manager 写语义"; cat /tmp/syntax.err; }
+else
+    note "无 device manager 写语义"
+fi
 if [ -f tests/test_mcp_web_e2e.py ]; then
     python3 tests/test_mcp_web_e2e.py 2>/tmp/syntax.err || { bad "MCP→Web E2E"; cat /tmp/syntax.err; }
 else
