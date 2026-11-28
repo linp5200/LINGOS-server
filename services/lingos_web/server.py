@@ -1106,12 +1106,6 @@ class Handler(BaseHTTPRequestHandler):
             if len(bucket) >= 60:
                 self._json(429, {"error": "mcp rate limited"})
                 return
-            if path == "/api/mcp/device_request":
-                if self.command != "POST":
-                    self._json(405, {"error": "method not allowed"})
-                    return
-                self._json(200, self._mcp_device_request(body))
-                return
             if path == "/api/mcp/health":
                 gw = getattr(self, "dsh_gateway", None)
                 self._json(200, {
@@ -1297,6 +1291,31 @@ class Handler(BaseHTTPRequestHandler):
         body = {} if path == "/api/restore" else self._read_json()
         if not isinstance(body, dict):
             self._json(400, {"error": "请求体必须是 JSON 对象"})
+            return
+        if path == "/api/mcp/token":
+            usr = self._require("admin")
+            if not usr:
+                return
+            client = str(body.get("client") or "").strip()[:64]
+            if not client:
+                self._json(400, {"error": "client required"})
+                return
+            token = secrets.token_urlsafe(32)
+            Handler.mcp_clients[token] = client
+            self.store.event("mcp", f"issued token for {client} by {usr['username']}")
+            self._json(200, {"ok": True, "client": client, "token": token})
+            return
+        if path == "/api/mcp/token/revoke":
+            usr = self._require("admin")
+            if not usr:
+                return
+            token = str(body.get("token") or "")
+            if token not in Handler.mcp_clients:
+                self._json(404, {"error": "token not found"})
+                return
+            client = Handler.mcp_clients.pop(token)
+            self.store.event("mcp", f"revoked token for {client} by {usr['username']}")
+            self._json(200, {"ok": True, "client": client})
             return
         if path == "/api/mcp/device_request":
             if not str(getattr(Handler, "mcp_token", "") or ""):

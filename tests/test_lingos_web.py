@@ -228,6 +228,21 @@ class WebTest(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertTrue(any(x["pending_id"] == "pending-test" for x in json.loads(raw)["pending"]))
             server.Handler.mcp_pending.pop("pending-test", None)
+            # admin token issuance/revocation
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            st, raw = self.req("POST", "/api/mcp/token", {"client": "issued-client"})
+            self.assertEqual(st, 200)
+            issued = json.loads(raw)["token"]
+            WebTest.cookie = ""
+            st, _ = self.req("GET", "/api/mcp/devices", extra_headers={"Authorization": "Bearer " + issued})
+            self.assertEqual(st, 200)
+            WebTest.cookie = old_cookie
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            st, _ = self.req("POST", "/api/mcp/token/revoke", {"token": issued})
+            self.assertEqual(st, 200)
+            WebTest.cookie = ""
+            st, _ = self.req("GET", "/api/mcp/devices", extra_headers={"Authorization": "Bearer " + issued})
+            self.assertEqual(st, 401)
             # per-client token identity is recorded in MCP audit
             server.Handler.mcp_clients = {"client-token": "alice-laptop"}
             WebTest.cookie = ""
