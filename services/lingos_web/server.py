@@ -2579,6 +2579,11 @@ def main() -> int:
         Handler.mcp_clients = {}
     if Handler.dsh_gateway is not None:
         Handler.dsh_gateway.prewarm()
+        try:
+            from ai_socket_bridge import start as start_ai_bridge
+            start_ai_bridge(Handler.dsh_gateway, os.environ.get("LINGOS_AI_SOCKET", "").strip())
+        except Exception as exc:
+            print(f"ai socket bridge not started: {exc}", file=sys.stderr)
     Handler.manager = DeviceManager(store)
     Handler.web_dir = web
     Handler.lan = args.lan
