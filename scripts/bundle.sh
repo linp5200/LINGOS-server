@@ -179,6 +179,14 @@ fi
 #         无需污染环境；仅在 rpath 缺失的兜底场景才显式给出（且不导出给子进程）。
 # ============================================================
 export LINGOS_BUNDLED=1
+# If no packaged DSH runtime exists, the bundled legacy AI is the working path.
+if [ -z "${LINGOS_AI_ENGINE:-}" ]; then
+    if [ -x "$(command -v dsh 2>/dev/null || true)" ] || [ -x /LINGOS/bin/dsh ]; then
+        export LINGOS_AI_ENGINE=dsh
+    else
+        export LINGOS_AI_ENGINE=legacy
+    fi
+fi
 # Pack-root execution: use the package directory as data root when installed
 # /LINGOS does not exist. This keeps portable extraction from writing to /.
 if [ "$DIR" != "/LINGOS" ] && [ ! -d /LINGOS ]; then
@@ -203,6 +211,19 @@ if [ "$NEED_LDPATH" = 1 ]; then
     echo "[start.sh] 使用包内动态库: $LIB"
 fi
 
+# New Web UI/DSH facade on 8081 (C API keeps 2939/18080; 8080 is legacy lingosd UI).
+if [ -f "$DIR/share/lingos_web/server.py" ]; then
+    WEBPY="${LINGOS_WEB_PYTHON:-$(command -v python3 2>/dev/null || true)}"
+    if [ -n "$WEBPY" ]; then
+        mkdir -p "$LINGOS_ROOT/log"
+        nohup "$WEBPY" "$DIR/share/lingos_web/server.py" \
+            --root "$LINGOS_ROOT" --web "$DIR/share/webdesk" \
+            --port "${LINGOS_WEB_PORT:-8081}" \
+            > "$LINGOS_ROOT/log/web.log" 2>&1 &
+        echo "[start.sh] new Web UI: http://127.0.0.1:${LINGOS_WEB_PORT:-8081}/"
+    fi
+fi
+
 exec "$BIN" "$@"
 EOF
 chmod +x "$DEST/start.sh"
@@ -217,7 +238,7 @@ TARGET="${1:-/LINGOS}"
 echo "==> LING OS 安装到 $TARGET"
 [ "$(id -u)" = 0 ] || echo "!! 建议 root 运行（proot 内一般已是）"
 # 1) 创建目录骨架
-mkdir -p "$TARGET"/{bin,lib,run,state,data,log,system/config,share/webui,registry,plugins,models,skills,Ensystem,snapshots,repairs,Dump,backups,cache,AH}
+mkdir -p "$TARGET"/{bin,lib,run,state,data,log,system/config,share/webui,share/webdesk,share/lingos_web,registry,plugins,models,skills,Ensystem,snapshots,repairs,Dump,backups,cache,AH}
 echo "==> 目录骨架已建: $TARGET"
 # 2) 复制二进制/库/venv/webui（保留可执行位）
 # 【0.6.0】全量：主三件 + 三内核守护（缺失时软跳过——兼容旧包）
@@ -243,6 +264,8 @@ if [ -d "$DIR/python" ]; then
   fi
 fi
 [ -d "$DIR/share/webui" ] && cp -a "$DIR"/share/webui/* "$TARGET/share/webui/" 2>/dev/null || true
+[ -d "$DIR/share/webdesk" ] && cp -a "$DIR"/share/webdesk/* "$TARGET/share/webdesk/" 2>/dev/null || true
+[ -d "$DIR/share/lingos_web" ] && cp -a "$DIR"/share/lingos_web/* "$TARGET/share/lingos_web/" 2>/dev/null || true
 # 3) 放启动脚本
 cp -a "$DIR/start.sh" "$TARGET/start.sh" 2>/dev/null || true
 # 【0.4.4】伴随部署脚本（简便启停 + 依赖自检）
