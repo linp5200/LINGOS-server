@@ -29,7 +29,8 @@ from typing import Any, Dict, Optional
 class DshGateway:
     def __init__(self, root: Path, harness_factory=None) -> None:
         self.root = Path(root)
-        self.enabled = os.environ.get("LINGOS_DSH_ENABLED", "0") == "1"
+        self.enabled = (os.environ.get("LINGOS_DSH_ENABLED", "0") == "1"
+                        or os.environ.get("LINGOS_AI_ENGINE", "legacy").lower() == "dsh")
         self.home = os.environ.get("LINGOS_DSH_HOME", "")
         self.bin = os.environ.get("LINGOS_DSH_BIN", "")
         self.sdk_path = os.environ.get(
