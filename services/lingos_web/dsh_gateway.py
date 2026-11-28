@@ -150,13 +150,15 @@ class DshGateway:
             watchdog = threading.Timer(self.turn_budget, self._abort_runtime, args=(generation, session_id))
             watchdog.daemon = True
             watchdog.start()
+            timed_out = False
             try:
                 result = self._harness.run(text, session_id=session_id)
             finally:
                 watchdog.cancel()
                 self._active_sessions.discard(session_id)
+                timed_out = session_id in self._timed_out_sessions
                 self._timed_out_sessions.discard(session_id)
-            if session_id in self._timed_out_sessions:
+            if timed_out:
                 return {"ok": False, "code": "DSH_TIMEOUT", "message": "turn budget exceeded", "retryable": True}
             reason = result.finish_reason
             if reason != "completed":
