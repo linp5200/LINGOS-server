@@ -28,3 +28,5 @@ jobs:
         run: python3 tests/test_dsh_gateway.py
       - name: Server 可选依赖导入测试
         run: python3 tests/test_server_import.py
+      - name: MCP 工具测试
+        run: python3 tests/test_lingos_mcp.py

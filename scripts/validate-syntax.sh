@@ -66,6 +66,11 @@ if [ -f tests/test_server_import.py ]; then
 else
     note "无 server import 单测"
 fi
+if [ -f tests/test_lingos_mcp.py ]; then
+    python3 tests/test_lingos_mcp.py 2>/tmp/syntax.err || { bad "lingos_mcp 单测"; cat /tmp/syntax.err; }
+else
+    note "无 lingos_mcp 单测"
+fi
 
 note "== Desktop Entry =="
 while IFS= read -r f; do

@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""LING OS MCP tool server (read-only Phase 1).
+
+Speaks newline-delimited JSON-RPC 2.0 over stdio so DSH (or any MCP client) can
+read LING OS devices/security/events without exposing the C command plane.
+No writes are implemented in this phase.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from typing import Any
+
+SERVER_NAME = "lingos-tools"
+SERVER_VERSION = "0.1.0"
+PROTOCOL_VERSION = "2024-11-05"
+MAX_RESPONSE = 512 * 1024
+ALLOWED_C_COMMANDS = {"status", "system.status", "system.metrics", "ai.status"}
+
+
+class LingosApi:
+    def __init__(self) -> None:
+        self.base = (os.environ.get("LINGOS_WEB_URL") or "http://127.0.0.1:8080").rstrip("/")
+        self.token = os.environ.get("LINGOS_MCP_TOKEN", "").strip()
+        self.timeout = 8.0
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def _request(self, path: str, method: str = "GET", body: dict | None = None) -> dict:
+        if not self.token:
+            raise RuntimeError("LINGOS_MCP_TOKEN is not configured")
+        data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            self.base + path, data=data, method=method,
+            headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"},
+        )
+        try:
+            with self.opener.open(req, timeout=self.timeout) as resp:
+                raw = resp.read(MAX_RESPONSE + 1)
+            if len(raw) > MAX_RESPONSE:
+                raise RuntimeError("web response too large")
+            value = json.loads(raw.decode("utf-8", "replace"))
+            if not isinstance(value, dict):
+                raise RuntimeError("web response is not an object")
+            return value
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"web HTTP {exc.code}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"web unavailable: {exc.reason}") from exc
+
+    def devices(self) -> list:
+        value = self._request("/api/devices")
+        devices = value.get("devices")
+        return devices if isinstance(devices, list) else []
+
+    def security(self) -> dict:
+        return self._request("/api/security")
+
+    def events(self, limit: int = 8) -> list:
+        value = self._request("/api/events")
+        events = value.get("events")
+        return events[:limit] if isinstance(events, list) else []
+
+    def c_status(self) -> dict:
+        return self._request("/api/c/cmd", "POST", {"cmd": "status", "args": {}})
+
+
+TOOLS = [
+    {
+        "name": "lingos_devices_list",
+        "description": "List LING OS devices with id/name/type/online/state (read-only).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "lingos_security_status",
+        "description": "Read LING OS security level, policy and recent security summary.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "lingos_events_recent",
+        "description": "Read the most recent LING OS events.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 20}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "lingos_c_status",
+        "description": "Read C core status through the LING OS read-only bridge.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+]
+
+
+def _text(value: Any) -> dict:
+    return {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}], "isError": False}
+
+
+def call_tool(name: str, args: dict | None) -> dict:
+    api = LingosApi()
+    args = args or {}
+    if name == "lingos_devices_list":
+        return _text({"devices": api.devices()})
+    if name == "lingos_security_status":
+        return _text(api.security())
+    if name == "lingos_events_recent":
+        try:
+            limit = max(1, min(20, int(args.get("limit", 8))))
+        except (TypeError, ValueError):
+            limit = 8
+        return _text({"events": api.events(limit)})
+    if name == "lingos_c_status":
+        return _text(api.c_status())
+    raise ValueError(f"unknown tool: {name}")
+
+
+def handle(message: dict) -> dict | None:
+    method = message.get("method")
+    request_id = message.get("id")
+    if request_id is None:
+        return None  # notifications need no response
+    try:
+        if method == "initialize":
+            return {"jsonrpc": "2.0", "id": request_id, "result": {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+            }}
+        if method == "ping":
+            return {"jsonrpc": "2.0", "id": request_id, "result": {}}
+        if method == "tools/list":
+            return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": TOOLS}}
+        if method == "tools/call":
+            params = message.get("params") or {}
+            name = str(params.get("name") or "")
+            result = call_tool(name, params.get("arguments") or {})
+            return {"jsonrpc": "2.0", "id": request_id, "result": result}
+        return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "method not found"}}
+    except Exception as exc:  # noqa: BLE001
+        return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32000, "message": str(exc)[:300]}}
+
+
+def main() -> int:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            print(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}), flush=True)
+            continue
+        if not isinstance(message, dict):
+            continue
+        response = handle(message)
+        if response is not None:
+            print(json.dumps(response, ensure_ascii=False), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
