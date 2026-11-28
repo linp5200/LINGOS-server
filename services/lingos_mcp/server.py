@@ -73,6 +73,10 @@ class LingosApi:
     def c_status(self) -> dict:
         return self._request("/api/mcp/c_status")
 
+    def device_request(self, device_id: str, cmd: str, args: dict) -> dict:
+        return self._request("/api/mcp/device_request", "POST",
+                             {"device_id": device_id, "cmd": cmd, "args": args})
+
 
 TOOLS = [
     {
@@ -91,6 +95,20 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 20}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "lingos_device_control_request",
+        "description": "Request a LING OS device write. Does NOT execute; returns pending_id and requires an administrator to approve in the LING OS UI.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device_id": {"type": "string"},
+                "cmd": {"type": "string", "enum": ["on", "off", "unlock", "lock", "set"]},
+                "args": {"type": "object", "additionalProperties": True},
+            },
+            "required": ["device_id", "cmd"],
             "additionalProperties": False,
         },
     },
@@ -119,6 +137,12 @@ def call_tool(name: str, args: dict | None) -> dict:
         except (TypeError, ValueError):
             limit = 8
         return _text({"events": api.events(limit)})
+    if name == "lingos_device_control_request":
+        device_id = str(args.get("device_id") or "")
+        cmd = str(args.get("cmd") or "")
+        if not device_id or cmd not in ("on", "off", "unlock", "lock", "set"):
+            raise ValueError("device_id/cmd required; cmd must be on/off/unlock/lock/set")
+        return _text(api.device_request(device_id, cmd, args.get("args") if isinstance(args.get("args"), dict) else {}))
     if name == "lingos_c_status":
         return _text(api.c_status())
     raise ValueError(f"unknown tool: {name}")
