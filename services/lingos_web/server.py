@@ -622,6 +622,8 @@ class Handler(BaseHTTPRequestHandler):
     web_dir: Path
     dsh_turns: dict = {}
     mcp_token: str = ""
+    mcp_token_previous: str = ""
+    mcp_rate: dict = {}
     lan: bool = False
     pair_code: str = ""
     chat_sock: str = ""
@@ -676,6 +678,17 @@ class Handler(BaseHTTPRequestHandler):
                 return u
         return self.store.session_user(self._cookie())
 
+    def _mcp_route(self, path: str):
+        if path == "/api/mcp/devices":
+            return {"devices": self._mcp_devices()}
+        if path == "/api/mcp/security":
+            return self._mcp_clean(self._security_state())
+        if path == "/api/mcp/events":
+            return {"events": self._mcp_clean(self.store.events(20))}
+        if path == "/api/mcp/c_status":
+            return self._mcp_clean(self.c_bridge.command("status", {}))
+        return {"error": "not found"}
+
     def _mcp_ok(self) -> bool:
         expected = str(getattr(Handler, "mcp_token", "") or "")
         if not expected:
@@ -683,8 +696,12 @@ class Handler(BaseHTTPRequestHandler):
         auth = self.headers.get("Authorization", "")
         if not auth.startswith("Bearer "):
             return False
+        supplied = auth[7:].strip().encode("utf-8")
         try:
-            return secrets.compare_digest(auth[7:].strip().encode("utf-8"), expected.encode("utf-8"))
+            if secrets.compare_digest(supplied, expected.encode("utf-8")):
+                return True
+            previous = str(getattr(Handler, "mcp_token_previous", "") or "")
+            return bool(previous) and secrets.compare_digest(supplied, previous.encode("utf-8"))
         except Exception:
             return False
 
@@ -1017,20 +1034,24 @@ class Handler(BaseHTTPRequestHandler):
             if not self._mcp_ok():
                 self._json(401, {"error": "mcp token required"})
                 return
-            if path == "/api/mcp/devices":
-                self._json(200, {"devices": self._mcp_devices()})
+            now_ts = time.time()
+            bucket = Handler.mcp_rate.setdefault(self.client_address[0], [])
+            bucket[:] = [t for t in bucket if now_ts - t < 60]
+            if len(bucket) >= 60:
+                self._json(429, {"error": "mcp rate limited"})
                 return
-            if path == "/api/mcp/security":
-                self._json(200, self._mcp_clean(self._security_state()))
+            if path not in ("/api/mcp/devices", "/api/mcp/security", "/api/mcp/events", "/api/mcp/c_status"):
+                self._json(404, {"error": "not found"})
                 return
-            if path == "/api/mcp/events":
-                self._json(200, {"events": self._mcp_clean(self.store.events(20))})
-                return
-            if path == "/api/mcp/c_status":
-                self._json(200, self.c_bridge.command("status", {}))
-                return
-            self._json(404, {"error": "not found"})
+            bucket.append(now_ts)
+            client = str(self.headers.get("X-Lingos-Mcp-Client", "mcp"))[:64]
+            self.store.event("mcp", f"{path[:80]} client={client} ip={self.client_address[0]}")
+            try:
+                self._json(200, self._mcp_route(path))
+            except Exception as exc:  # noqa: BLE001
+                self._json(500, {"error": "mcp internal", "detail": str(exc)[:200]})
             return
+
         if path == "/api/c/health":
             if not self._require("admin"):
                 return
@@ -2383,6 +2404,7 @@ def main() -> int:
     Handler.c_bridge = CBridge(root)
     Handler.dsh_gateway = DshGateway(root) if DshGateway is not None else None
     Handler.mcp_token = os.environ.get("LINGOS_MCP_TOKEN", "").strip()
+    Handler.mcp_token_previous = os.environ.get("LINGOS_MCP_TOKEN_PREVIOUS", "").strip()
     if Handler.dsh_gateway is not None:
         Handler.dsh_gateway.prewarm()
     Handler.manager = DeviceManager(store)

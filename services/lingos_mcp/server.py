@@ -30,6 +30,7 @@ class LingosApi:
     def __init__(self) -> None:
         self.base = (os.environ.get("LINGOS_WEB_URL") or "http://127.0.0.1:8080").rstrip("/")
         self.token = os.environ.get("LINGOS_MCP_TOKEN", "").strip()
+        self.client = os.environ.get("LINGOS_MCP_CLIENT", "lingos-tools")[:64]
         self.timeout = 8.0
         self.opener = build_opener(ProxyHandler({}), _NoRedirect())
 
@@ -39,7 +40,8 @@ class LingosApi:
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
             self.base + path, data=data, method=method,
-            headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"},
+            headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json",
+                     "X-Lingos-Mcp-Client": self.client},
         )
         try:
             with self.opener.open(req, timeout=self.timeout) as resp:
