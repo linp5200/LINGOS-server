@@ -1,5 +1,6 @@
 """Write-semantics tests for the device manager and adapters (no hardware)."""
 import importlib.util
+import json
 import unittest
 from pathlib import Path
 
@@ -58,6 +59,30 @@ class ManagerWriteTest(unittest.TestCase):
         self.assertEqual(calls[0][0], "/api/services/light/turn_on")
         self.assertEqual(calls[0][2], {"entity_id": "light.kitchen"})
         self.assertIn("last_cmd", res["state"])
+
+    def test_mqtt_adapter_publishes_json(self):
+        calls = []
+        import sys, types
+        pkg = types.ModuleType("paho"); mqtt = types.ModuleType("paho.mqtt"); pub = types.ModuleType("paho.mqtt.publish")
+        def single(topic, payload, **kw):
+            calls.append((topic, payload, kw))
+        pub.single = single; mqtt.publish = pub; pkg.mqtt = mqtt
+        old = {k: sys.modules.get(k) for k in ("paho", "paho.mqtt", "paho.mqtt.publish")}
+        sys.modules.update({"paho": pkg, "paho.mqtt": mqtt, "paho.mqtt.publish": pub})
+        class Store(FakeStore):
+            def setting_get(self, key, default=""):
+                return {"mqtt_host": "broker.invalid", "mqtt_port": "1883", "mqtt_prefix": "lingos"}.get(key, default)
+        store = Store({"id": "mqtt.light", "type": "light", "protocol": "mqtt", "state": {}})
+        adapter = mod.MqttAdapter(store)
+        res = adapter.command(store.dev, "on", {})
+        try:
+            self.assertTrue(res["ok"])
+            self.assertEqual(calls[0][0], "lingos/mqtt.light/set")
+            self.assertEqual(json.loads(calls[0][1])["cmd"], "on")
+        finally:
+            for k, v in old.items():
+                if v is None: sys.modules.pop(k, None)
+                else: sys.modules[k] = v
 
     def test_adapter_without_state_reports_unknown(self):
         class NoState(mod.BaseAdapter):
