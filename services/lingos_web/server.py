@@ -624,6 +624,8 @@ class Handler(BaseHTTPRequestHandler):
     mcp_token: str = ""
     mcp_token_previous: str = ""
     mcp_clients: dict = {}
+    mcp_client_hashes: dict = {}
+    mcp_token_file: str = ""
     mcp_rate: dict = {}
     mcp_pending: dict = {}
     lan: bool = False
@@ -732,6 +734,19 @@ class Handler(BaseHTTPRequestHandler):
         return {"ok": True, "pending_id": pid, "confirm_required": True,
                 "message": "需要管理员在 LING OS UI 确认；MCP 不会自动执行"}
 
+    def _save_mcp_clients(self) -> None:
+        if not Handler.mcp_token_file:
+            return
+        try:
+            path = Path(Handler.mcp_token_file)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(Handler.mcp_client_hashes, ensure_ascii=False), encoding="utf-8")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        except Exception as exc:
+            print("mcp token persistence failed: %s" % exc, file=sys.stderr)
+
     def _mcp_client(self) -> str:
         expected = str(getattr(Handler, "mcp_token", "") or "")
         auth = self.headers.get("Authorization", "")
@@ -746,6 +761,10 @@ class Handler(BaseHTTPRequestHandler):
             for token, name in clients.items():
                 if isinstance(token, str) and token and secrets.compare_digest(supplied, token.encode("utf-8")):
                     return str(name)[:64]
+            digest = hashlib.sha256(supplied).hexdigest()
+            persisted = getattr(Handler, "mcp_client_hashes", {}) or {}
+            if digest in persisted:
+                return str(persisted[digest])[:64]
             if expected and secrets.compare_digest(supplied, expected.encode("utf-8")):
                 return str(self.headers.get("X-Lingos-Mcp-Client", "default"))[:64]
             previous = str(getattr(Handler, "mcp_token_previous", "") or "")
@@ -1314,6 +1333,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             token = secrets.token_urlsafe(32)
             Handler.mcp_clients[token] = client
+            Handler.mcp_client_hashes[hashlib.sha256(token.encode("utf-8")).hexdigest()] = client
+            self._save_mcp_clients()
             self.store.event("mcp", f"issued token for {client} by {usr['username']}")
             self._json(200, {"ok": True, "client": client, "token": token})
             return
@@ -1322,10 +1343,16 @@ class Handler(BaseHTTPRequestHandler):
             if not usr:
                 return
             token = str(body.get("token") or "")
-            if token not in Handler.mcp_clients:
+            client = Handler.mcp_clients.pop(token, None)
+            digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            if client is None:
+                client = Handler.mcp_client_hashes.pop(digest, None)
+            else:
+                Handler.mcp_client_hashes.pop(digest, None)
+            if client is None:
                 self._json(404, {"error": "token not found"})
                 return
-            client = Handler.mcp_clients.pop(token)
+            self._save_mcp_clients()
             self.store.event("mcp", f"revoked token for {client} by {usr['username']}")
             self._json(200, {"ok": True, "client": client})
             return
@@ -2579,6 +2606,12 @@ def main() -> int:
         Handler.mcp_clients = {str(k): str(v)[:64] for k, v in raw_clients.items() if isinstance(v, str)} if isinstance(raw_clients, dict) else {}
     except Exception:
         Handler.mcp_clients = {}
+    Handler.mcp_token_file = str(root / "state" / "mcp_tokens.json")
+    try:
+        loaded = json.loads(Path(Handler.mcp_token_file).read_text(encoding="utf-8"))
+        Handler.mcp_client_hashes = {str(k): str(v)[:64] for k, v in loaded.items()} if isinstance(loaded, dict) else {}
+    except Exception:
+        Handler.mcp_client_hashes = {}
     if Handler.dsh_gateway is not None and getattr(Handler.dsh_gateway, "enabled", False):
         Handler.dsh_gateway.prewarm()
         try:
