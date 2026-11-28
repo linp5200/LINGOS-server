@@ -44,3 +44,23 @@ cd /LINGOS && ./start.sh
 - MCP token 与 Web 管理员 token 分离。
 - MCP 写请求必须人工确认。
 - 不要把 API Key 写进仓库或日志。
+
+## 可选：安装 DSH runtime
+
+0.18.9+ 的包内有 `dsh/install-runtime.sh` 和 `dsh/lingos-bundle/`。  
+默认包内仍是 legacy AI fallback；要启用 DSH：
+
+```bash
+DSH_SOURCE=/path/to/deepseek-harness-master \
+  ./dsh/install-runtime.sh
+```
+
+然后确保 Web 进程使用带 pydantic 的 Python，并设置：
+
+```bash
+export LINGOS_AI_ENGINE=dsh
+export LINGOS_DSH_HOME=/LINGOS/state/dsh/home
+export LINGOS_DSH_BIN=/LINGOS/bin/dsh
+```
+
+`dsh/lingos-bundle` 用于把 `mcp__lingos__*` 工具挂进 DSH profile。
