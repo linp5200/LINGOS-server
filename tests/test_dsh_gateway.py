@@ -52,12 +52,13 @@ class DshGatewayTest(unittest.TestCase):
     def test_start_failure_closes_and_backs_off(self):
         home = "/tmp/dsh-test-home"
         Path(home).mkdir(exist_ok=True)
-        calls = {"n": 0}
+        calls = {"n": 0, "harness": None}
 
         def factory(**kwargs):
             calls["n"] += 1
             h = FakeHarness(**kwargs)
             h.fail_start = True
+            calls["harness"] = h
             return h
 
         with patch.dict(os.environ, {
@@ -68,6 +69,7 @@ class DshGatewayTest(unittest.TestCase):
             self.assertEqual(g.chat("a", "s")["code"], "DSH_UNAVAILABLE")
             self.assertEqual(g.chat("b", "s")["code"], "DSH_UNAVAILABLE")
             self.assertEqual(calls["n"], 1)
+            self.assertTrue(calls["harness"].closed)
 
     def test_non_completed_reason_is_failure(self):
         home = "/tmp/dsh-test-home"
