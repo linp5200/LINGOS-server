@@ -10,6 +10,7 @@
 | `lingos_security_status` | 安防策略与状态 |
 | `lingos_events_recent` | 最近事件（1–20 条） |
 | `lingos_c_status` | 通过 C 桥接只读 `status` |
+| `lingos_c_events` | 通过 C 桥接只读 `system.events` |
 | `lingos_device_control_request` | 创建 pending，不执行；须管理员确认 |
 | `lingos_health` | Web/MCP/DSH/C 状态 |
 
