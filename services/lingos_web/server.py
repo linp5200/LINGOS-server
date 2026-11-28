@@ -21,10 +21,7 @@ import os
 import re
 import secrets
 import shutil
-<<<<<<< origin/main
-=======
 import signal
->>>>>>> ai-engine
 import smtplib
 import socket
 import sqlite3
@@ -1338,8 +1335,6 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._json(400, {"error": "请求体必须是 JSON 对象"})
             return
-<<<<<<< origin/main
-=======
         if path == "/api/mcp/token":
             usr = self._require("admin")
             if not usr:
@@ -1430,7 +1425,6 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"ok": True, "changed": changed, "device": res})
             return
->>>>>>> ai-engine
         if path == "/api/restore":
             usr = self._require("admin")
             if not usr:
@@ -1616,49 +1610,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(503, {"ok": False, "code": code, "message": res.get("message"), "detail": res.get("detail", ""), "retryable": bool(res.get("retryable"))})
             return
         if path == "/api/cmd":
-<<<<<<< origin/main
-            # 系统命令面只给管理员：普通 user 不能打 C 内核命令（system.update/plugin.load 等）
-=======
             # Legacy route: enforce the same Phase 1 allowlist/confirmation as /api/c/cmd.
->>>>>>> ai-engine
             _u = self._require()
             if not _u:
                 return
             if _u["role"] != "admin":
                 self._json(403, {"error": "admin required"})
                 return
-<<<<<<< origin/main
-            # 通道 1：HTTP 18080（设计主通道）；通道 2：/run/daemon.sock（lingosctl 同协议）。
-            backend = os.environ.get("LINGOS_BACKEND_HTTP", "http://127.0.0.1:18080").rstrip("/")
-            cmd = str(body.get("cmd") or "")
-            args = body.get("args") or {}
-            detail = ""
-            try:
-                data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-                req = urllib.request.Request(backend + "/api/cmd", data=data, method="POST",
-                                             headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=20) as rr:
-                    raw = rr.read()
-                    code = rr.status
-                bad = (b"Invalid JSON" in raw) or (b"empty body" in raw)
-                if code == 200 and raw and not bad:
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.send_header("Content-Length", str(len(raw)))
-                    self.end_headers()
-                    self.wfile.write(raw)
-                    return
-                detail = "HTTP %s%s" % (code, "（body 未传到 AI）" if bad else "")
-            except Exception as e:
-                detail = str(e)
-            if cmd:
-                r = self._daemon_call(cmd, args)
-                if r.get("code") != "daemon_unavailable":
-                    self._json(200, r)
-                    return
-                detail += "；daemon.sock: " + str(r.get("msg"))
-            self._json(502, {"error": "backend unavailable", "detail": detail})
-=======
             cmd = str(body.get("cmd") or "")
             args = body.get("args") or {}
             if not isinstance(args, dict):
@@ -1678,7 +1636,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(502, {"error": "backend unavailable", "code": code, "detail": res.get("message", "")})
                 return
             self._json(400, {"ok": False, "code": code, "message": res.get("message")})
->>>>>>> ai-engine
             return
         if path == "/api/devices":
             if usr["role"] != "admin":
@@ -2154,8 +2111,6 @@ class Handler(BaseHTTPRequestHandler):
             if not text:
                 self._json(400, {"error": "empty"})
                 return
-<<<<<<< origin/main
-=======
             gw = getattr(self, "dsh_gateway", None)
             if gw is not None and getattr(gw, "enabled", False):
                 if body.get("async") is True:
@@ -2194,16 +2149,11 @@ class Handler(BaseHTTPRequestHandler):
                 reply = res.get("reply", "")
                 self._json(200, {"reply": reply, "session_id": res.get("session_id"), "display": {"markdown": reply}, "speech": self._speech_text(reply)})
                 return
->>>>>>> ai-engine
             ok, reply = self._chat(text, session_id="web-" + str(_cu["username"] or "admin"))
             if not ok:
                 self._json(502, {"error": "ai_unavailable", "detail": reply})
                 return
-<<<<<<< origin/main
-            self._json(200, {"reply": reply})
-=======
             self._json(200, {"reply": reply, "display": {"markdown": reply}, "speech": self._speech_text(reply)})
->>>>>>> ai-engine
             return
         self._json(404, {"error": "not found"})
 
@@ -2483,8 +2433,6 @@ class Handler(BaseHTTPRequestHandler):
             "audit": self.store.events(30),
         }
 
-<<<<<<< origin/main
-=======
     def _speech_text(self, text: str) -> dict:
         raw = str(text or "")
         raw = re.sub(r"```.*?```", " ", raw, flags=re.S)
@@ -2495,7 +2443,6 @@ class Handler(BaseHTTPRequestHandler):
         raw = re.sub(r"\s+", " ", raw).strip()
         return {"text": raw[:240], "interruptible": True}
 
->>>>>>> ai-engine
     def _chat(self, text: str, session_id: str = "default") -> tuple[bool, str]:
         """返回 (ok, text)。连不上 AI 服务时 ok=False，由调用方映射 502，不按文本猜。
 
@@ -2538,8 +2485,6 @@ class Handler(BaseHTTPRequestHandler):
             return True, json.dumps(obj, ensure_ascii=False)[:2000]
         except Exception as e:
             return False, f"AI 服务暂未连接（{e}）。"
-<<<<<<< origin/main
-=======
 
     def _mcp_clean(self, value):
         if isinstance(value, dict):
@@ -2599,7 +2544,6 @@ class Handler(BaseHTTPRequestHandler):
             item["state"] = state
             out.append(item)
         return out
->>>>>>> ai-engine
 
     def _static(self, path: str):
         if path.startswith("/api/"):

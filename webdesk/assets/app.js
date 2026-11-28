@@ -1063,8 +1063,6 @@
     aiRequest(text);
   }
 
-<<<<<<< origin/main
-=======
   /** DSH 异步 turn：前端不占着 120s，改为轮询；避免超时后重发导致工具重放。 */
   function aiPollTurn(turnId, time) {
     var deadline = Date.now() + 450000;
@@ -1096,19 +1094,14 @@
     poll();
   }
 
->>>>>>> ai-engine
   /** 只发请求、不重复追加用户消息（重试用）。 */
   function aiRequest(text) {
     var now = new Date();
     var time = ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2);
     var send = $('#aiSend');
     if (send) { send.disabled = true; send.classList.add('is-busy'); }
-<<<<<<< origin/main
-    api('/api/chat', { method: 'POST', body: { text: text }, timeout: 120000 }).then(function (r) {
-=======
     api('/api/chat', { method: 'POST', body: { text: text, async: true }, timeout: 125000 }).then(function (r) {
       if (r.status === 202 && r.data && r.data.turn_id) { aiPollTurn(r.data.turn_id, time); return; }
->>>>>>> ai-engine
       if (send) { send.disabled = false; send.classList.remove('is-busy'); }
       if (!r.ok) {
         var code = r.data && r.data.error;
