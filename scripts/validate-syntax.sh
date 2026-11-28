@@ -61,6 +61,11 @@ if [ -f tests/test_dsh_gateway.py ]; then
 else
     note "无 dsh_gateway 单测"
 fi
+if [ -f tests/test_server_import.py ]; then
+    python3 tests/test_server_import.py 2>/tmp/syntax.err || { bad "server import 单测"; cat /tmp/syntax.err; }
+else
+    note "无 server import 单测"
+fi
 
 note "== Desktop Entry =="
 while IFS= read -r f; do

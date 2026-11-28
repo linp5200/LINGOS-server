@@ -26,3 +26,5 @@ jobs:
         run: python3 tests/test_c_bridge.py
       - name: DSH Gateway 测试
         run: python3 tests/test_dsh_gateway.py
+      - name: Server 可选依赖导入测试
+        run: python3 tests/test_server_import.py

@@ -44,7 +44,7 @@ try:
     from dsh_gateway import DshGateway
 except ImportError as _dsh_import_error:  # optional until DSH runtime is installed
     DshGateway = None
-    log("dsh_gateway import failed: %s" % _dsh_import_error, level="warn")
+    print("dsh_gateway import failed: %s" % _dsh_import_error, file=sys.stderr)
 
 def _detect_version() -> str:
     """版本单一事实源：env LINGOS_VERSION > 仓库 VERSION > /LINGOS/version。"""

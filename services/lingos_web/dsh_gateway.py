@@ -13,6 +13,7 @@ Environment:
   LINGOS_DSH_MODEL            deepseek-v4-flash
   LINGOS_DSH_TIMEOUT          seconds; default 90 per turn
   LINGOS_DSH_START_TIMEOUT    seconds; default 180
+  LINGOS_DSH_TURN_BUDGET      seconds; default 240 (watchdog, independent of request timeout)
 """
 from __future__ import annotations
 
@@ -38,6 +39,7 @@ class DshGateway:
         self.model = os.environ.get("LINGOS_DSH_MODEL", "deepseek-v4-flash")
         self.timeout = _float("LINGOS_DSH_TIMEOUT", 90.0, 10.0, 1800.0)
         self.start_timeout = _float("LINGOS_DSH_START_TIMEOUT", 180.0, 30.0, 600.0)
+        self.turn_budget = _float("LINGOS_DSH_TURN_BUDGET", 240.0, 30.0, 1800.0)
         self._factory = harness_factory
         self._harness = None
         self._lock = threading.RLock()
@@ -75,6 +77,7 @@ class DshGateway:
                     except Exception:
                         pass
                     self._harness = None
+                    self._last_error = "DSH runtime exited; cooling down"
                     self._fail_until = time.time() + 10.0
                 else:
                     return True
@@ -135,7 +138,7 @@ class DshGateway:
         if not lock.acquire(timeout=0.2):
             return {"ok": False, "code": "DSH_BUSY", "message": "session busy", "retryable": True}
         try:
-            watchdog = threading.Timer(self.timeout, self._abort_runtime)
+            watchdog = threading.Timer(self.turn_budget, self._abort_runtime)
             watchdog.daemon = True
             watchdog.start()
             try:
