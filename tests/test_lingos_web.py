@@ -204,8 +204,16 @@ class WebTest(unittest.TestCase):
             st, _ = self.req("POST", "/api/c/cmd", {"cmd": "status", "args": {}},
                              extra_headers={"Authorization": "Bearer mcp-secret"})
             self.assertIn(st, (401, 403))
+            # per-client token identity is recorded in MCP audit
+            server.Handler.mcp_clients = {"client-token": "alice-laptop"}
+            WebTest.cookie = ""
+            st, _ = self.req("GET", "/api/mcp/devices",
+                             extra_headers={"Authorization": "Bearer client-token"})
+            self.assertEqual(st, 200)
+            self.assertTrue(any("client=alice-laptop" in e["detail"] for e in self.store.events(50) if e["kind"] == "mcp"))
         finally:
             server.Handler.mcp_token = old
+            server.Handler.mcp_clients = {}
             WebTest.cookie = old_cookie
 
     def test_14d_device_audit_redacts_args(self):

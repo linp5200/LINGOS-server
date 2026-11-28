@@ -623,6 +623,7 @@ class Handler(BaseHTTPRequestHandler):
     dsh_turns: dict = {}
     mcp_token: str = ""
     mcp_token_previous: str = ""
+    mcp_clients: dict = {}
     mcp_rate: dict = {}
     mcp_pending: dict = {}
     lan: bool = False
@@ -708,21 +709,31 @@ class Handler(BaseHTTPRequestHandler):
         return {"ok": True, "pending_id": pid, "confirm_required": True,
                 "message": "需要管理员在 LING OS UI 确认；MCP 不会自动执行"}
 
-    def _mcp_ok(self) -> bool:
+    def _mcp_client(self) -> str:
         expected = str(getattr(Handler, "mcp_token", "") or "")
-        if not expected:
-            return False
         auth = self.headers.get("Authorization", "")
         if not auth.startswith("Bearer "):
-            return False
-        supplied = auth[7:].strip().encode("utf-8")
+            return ""
+        raw = auth[7:].strip()
+        if not raw:
+            return ""
+        supplied = raw.encode("utf-8")
         try:
-            if secrets.compare_digest(supplied, expected.encode("utf-8")):
-                return True
+            clients = getattr(Handler, "mcp_clients", {}) or {}
+            for token, name in clients.items():
+                if isinstance(token, str) and token and secrets.compare_digest(supplied, token.encode("utf-8")):
+                    return str(name)[:64]
+            if expected and secrets.compare_digest(supplied, expected.encode("utf-8")):
+                return str(self.headers.get("X-Lingos-Mcp-Client", "default"))[:64]
             previous = str(getattr(Handler, "mcp_token_previous", "") or "")
-            return bool(previous) and secrets.compare_digest(supplied, previous.encode("utf-8"))
+            if previous and secrets.compare_digest(supplied, previous.encode("utf-8")):
+                return "previous-token"
         except Exception:
-            return False
+            return ""
+        return ""
+
+    def _mcp_ok(self) -> bool:
+        return bool(self._mcp_client())
 
     def _root_ok(self) -> bool:
         expected = self.store.setting_get("root_key_hash", "")
@@ -1069,7 +1080,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": "not found"})
                 return
             bucket.append(now_ts)
-            client = str(self.headers.get("X-Lingos-Mcp-Client", "mcp"))[:64]
+            client = self._mcp_client() or "mcp"
             self.store.event("mcp", f"{path[:80]} client={client} ip={self.client_address[0]}")
             try:
                 self._json(200, self._mcp_route(path))
@@ -1256,7 +1267,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(429, {"error": "mcp rate limited"})
                 return
             bucket.append(now_ts)
-            client = str(self.headers.get("X-Lingos-Mcp-Client", "mcp"))[:64]
+            client = self._mcp_client() or "mcp"
             self.store.event("mcp", f"/api/mcp/device_request client={client} ip={self.client_address[0]}")
             self._json(200, self._mcp_device_request(body))
             return
@@ -2467,6 +2478,11 @@ def main() -> int:
     Handler.dsh_gateway = DshGateway(root) if DshGateway is not None else None
     Handler.mcp_token = os.environ.get("LINGOS_MCP_TOKEN", "").strip()
     Handler.mcp_token_previous = os.environ.get("LINGOS_MCP_TOKEN_PREVIOUS", "").strip()
+    try:
+        raw_clients = json.loads(os.environ.get("LINGOS_MCP_CLIENTS", "{}") or "{}")
+        Handler.mcp_clients = {str(k): str(v)[:64] for k, v in raw_clients.items() if isinstance(v, str)} if isinstance(raw_clients, dict) else {}
+    except Exception:
+        Handler.mcp_clients = {}
     if Handler.dsh_gateway is not None:
         Handler.dsh_gateway.prewarm()
     Handler.manager = DeviceManager(store)
