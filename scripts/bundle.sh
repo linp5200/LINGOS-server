@@ -163,6 +163,11 @@ if [ -f "$ROOT/legacy/ai_server.py" ]; then
     mkdir -p "$DEST/python/server"
     cp -a "$ROOT/legacy/ai_server.py" "$DEST/python/server/" 2>/dev/null || true
 fi
+if [ -d "$ROOT/deploy/dsh" ]; then
+    mkdir -p "$DEST/dsh"
+    cp -a "$ROOT/deploy/dsh/." "$DEST/dsh/" 2>/dev/null || true
+    echo "==> DSH runtime/bundle helpers 已装入 dsh/"
+fi
 if [ -f "$ROOT/VERSION" ]; then
     cp -a "$ROOT/VERSION" "$DEST/VERSION" 2>/dev/null || true
 fi
@@ -272,7 +277,7 @@ TARGET="${1:-/LINGOS}"
 echo "==> LING OS 安装到 $TARGET"
 [ "$(id -u)" = 0 ] || echo "!! 建议 root 运行（proot 内一般已是）"
 # 1) 创建目录骨架
-mkdir -p "$TARGET"/{bin,lib,run,state,data,log,system/config,share/webui,share/webdesk,share/lingos_web,share/lingos_device,registry,plugins,models,skills,Ensystem,snapshots,repairs,Dump,backups,cache,AH}
+mkdir -p "$TARGET"/{bin,lib,run,state,data,log,system/config,share/webui,share/webdesk,share/lingos_web,share/lingos_device,dsh,registry,plugins,models,skills,Ensystem,snapshots,repairs,Dump,backups,cache,AH}
 echo "==> 目录骨架已建: $TARGET"
 # 2) 复制二进制/库/venv/webui（保留可执行位）
 # 【0.6.0】全量：主三件 + 三内核守护（缺失时软跳过——兼容旧包）
@@ -306,6 +311,7 @@ cp -a "$DIR/start.sh" "$TARGET/start.sh" 2>/dev/null || true
 # 【0.4.4】伴随部署脚本（简便启停 + 依赖自检）
 [ -f "$DIR/check_deps.sh" ] && cp -a "$DIR/check_deps.sh" "$TARGET/" 2>/dev/null || true
 [ -f "$DIR/lingos.sh" ]     && cp -a "$DIR/lingos.sh"     "$TARGET/" 2>/dev/null || true
+[ -d "$DIR/dsh" ] && cp -a "$DIR/dsh/." "$TARGET/dsh/" 2>/dev/null || true
 [ -f "$DIR/VERSION" ] && cp -a "$DIR/VERSION" "$TARGET/version" 2>/dev/null || true
 chmod +x "$TARGET/bin/"* "$TARGET/start.sh" "$TARGET/check_deps.sh" "$TARGET/lingos.sh" 2>/dev/null || true
 # 3.5) 【0.7.0 S0-1 修复】部署 Python AI 脚本到 bin/
