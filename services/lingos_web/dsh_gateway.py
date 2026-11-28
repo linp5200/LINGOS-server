@@ -18,6 +18,7 @@ Environment:
 from __future__ import annotations
 
 import os
+import re
 import sys
 import threading
 import time
@@ -40,6 +41,8 @@ class DshGateway:
         self.timeout = _float("LINGOS_DSH_TIMEOUT", 90.0, 10.0, 1800.0)
         self.start_timeout = _float("LINGOS_DSH_START_TIMEOUT", 180.0, 30.0, 600.0)
         self.turn_budget = _float("LINGOS_DSH_TURN_BUDGET", 240.0, 30.0, 1800.0)
+        if self.turn_budget < self.timeout + 30.0:
+            self.turn_budget = self.timeout + 30.0
         self._factory = harness_factory
         self._harness = None
         self._lock = threading.RLock()
@@ -47,13 +50,15 @@ class DshGateway:
         self._last_error = ""
         self._started_at = 0.0
         self._fail_until = 0.0
+        self._generation = 0
+        self._active_sessions = set()
 
     # ---------- lifecycle ----------
     def _load_sdk(self):
         if self._factory is not None:
             return self._factory
         if self.sdk_path not in sys.path:
-            sys.path.insert(0, self.sdk_path)
+            sys.path.append(self.sdk_path)
         from deepseek_harness import DeepSeekHarness  # noqa: PLC0415
 
         return DeepSeekHarness
@@ -65,8 +70,8 @@ class DshGateway:
         if not self.home or not Path(self.home).is_dir():
             self._last_error = "LINGOS_DSH_HOME missing"
             return False
-        if not self.bin or not Path(self.bin).is_file():
-            self._last_error = "LINGOS_DSH_BIN missing"
+        if not self.bin or not Path(self.bin).is_file() or not os.access(self.bin, os.X_OK):
+            self._last_error = "LINGOS_DSH_BIN missing or not executable"
             return False
         with self._lock:
             if self._harness is not None:
@@ -97,6 +102,7 @@ class DshGateway:
                 )
                 self._harness.start()
                 self._started_at = time.time()
+                self._generation += 1
                 self._last_error = ""
                 self._fail_until = 0.0
                 return True
@@ -107,7 +113,7 @@ class DshGateway:
                     except Exception:
                         pass
                 self._harness = None
-                self._last_error = f"{type(exc).__name__}: {exc}"[:500]
+                self._last_error = _safe_error(exc)
                 self._fail_until = time.time() + 10.0
                 return False
 
@@ -138,13 +144,16 @@ class DshGateway:
         if not lock.acquire(timeout=0.2):
             return {"ok": False, "code": "DSH_BUSY", "message": "session busy", "retryable": True}
         try:
-            watchdog = threading.Timer(self.turn_budget, self._abort_runtime)
+            generation = self._generation
+            self._active_sessions.add(session_id)
+            watchdog = threading.Timer(self.turn_budget, self._abort_runtime, args=(generation,))
             watchdog.daemon = True
             watchdog.start()
             try:
                 result = self._harness.run(text, session_id=session_id)
             finally:
                 watchdog.cancel()
+                self._active_sessions.discard(session_id)
             reason = result.finish_reason
             if reason != "completed":
                 err = _last_error_event(result.events)
@@ -164,17 +173,19 @@ class DshGateway:
             }
         except Exception as exc:  # noqa: BLE001
             name = type(exc).__name__
-            self._last_error = f"{name}: {exc}"[:500]
+            self._last_error = _safe_error(exc)
             if name in ("TransportClosedError", "TimeoutError"):
-                self._abort_runtime()
+                self._abort_runtime(self._generation)
                 self._fail_until = time.time() + 10.0
             return {"ok": False, "code": "DSH_ERROR", "message": self._last_error, "retryable": True}
         finally:
             lock.release()
 
-    def _abort_runtime(self) -> None:
+    def _abort_runtime(self, generation: int | None = None) -> None:
         """Close the shared runtime; unblocks a stuck Session.run with TransportClosedError."""
         with self._lock:
+            if generation is not None and generation != self._generation:
+                return
             if self._harness is not None:
                 try:
                     self._harness.close()
@@ -198,6 +209,13 @@ def _float(name: str, default: float, low: float, high: float) -> float:
     except ValueError:
         return default
     return max(low, min(high, value))
+
+
+def _safe_error(exc: BaseException) -> str:
+    text = f"{type(exc).__name__}: {exc}"[:500]
+    text = re.sub(r"sk-[A-Za-z0-9_-]+", "sk-***", text)
+    text = re.sub(r"Bearer\s+\S+", "Bearer ***", text)
+    return text
 
 
 def _last_error_event(events) -> str:
