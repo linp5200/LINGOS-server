@@ -192,9 +192,6 @@ class DshGateway:
             return {"ok": False, "code": "DSH_ERROR", "message": self._last_error, "retryable": True}
         finally:
             lock.release()
-            with self._lock:
-                if not lock.locked() and self._session_locks.get(session_id) is lock:
-                    self._session_locks.pop(session_id, None)
 
     def _abort_runtime(self, generation: int | None = None, session_id: str | None = None) -> None:
         """Close the shared runtime; unblocks a stuck Session.run with TransportClosedError.

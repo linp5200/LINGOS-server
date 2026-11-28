@@ -194,7 +194,7 @@ class WebTest(unittest.TestCase):
             # another user may not read the turn id
             self.req("POST", "/api/login", {"username": "carol", "password": "carolpass123"})
             st, _ = self.req("GET", "/api/dsh/turn?id=" + tid)
-            self.assertIn(st, (403, 404))
+            self.assertEqual(st, 403)
             # admin reading another user's turn must be 404; expired running -> done
             WebTest.cookie = admin_cookie
             server.Handler.dsh_turns["foreign"] = {"state": "running", "username": "carol", "created": 0}
