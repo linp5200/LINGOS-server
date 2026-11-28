@@ -155,8 +155,8 @@ class DshGateway:
             finally:
                 watchdog.cancel()
                 self._active_sessions.discard(session_id)
-            if session_id in self._timed_out_sessions:
                 self._timed_out_sessions.discard(session_id)
+            if session_id in self._timed_out_sessions:
                 return {"ok": False, "code": "DSH_TIMEOUT", "message": "turn budget exceeded", "retryable": True}
             reason = result.finish_reason
             if reason != "completed":
