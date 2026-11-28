@@ -45,6 +45,7 @@ PY
 [ -n "${LVER:-}" ] || die "manifest 缺少版本"
 log "LINGOS ${LVER} (${ARCH})"
 
+[ -n "$MIRROR" ] && ASSET="${MIRROR%/}/${ASSET}"
 DL="$TMP/$ASSET"; DL="${DL##*/}"
 fetch "$ASSET" "$TMP/$DL" || die "LINGOS 资产下载失败"
 got="$(sha256sum "$TMP/$DL" | awk '{print $1}')"
