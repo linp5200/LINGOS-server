@@ -218,7 +218,11 @@ class WebTest(unittest.TestCase):
                 import time
                 time.sleep(0.05)
             self.assertEqual(st, 200)
-            self.assertTrue(body.get("result", {}).get("ok"))
+            result = body.get("result", {})
+            self.assertTrue(result.get("ok"))
+            self.assertIn("display", result)
+            self.assertIn("speech", result)
+            self.assertIn("text", result.get("speech", {}))
             # another user may not read the turn id
             self.req("POST", "/api/login", {"username": "carol", "password": "carolpass123"})
             st, _ = self.req("GET", "/api/dsh/turn?id=" + tid)

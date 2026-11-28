@@ -1896,7 +1896,11 @@ class Handler(BaseHTTPRequestHandler):
 
                     def _work():
                         try:
-                            Handler.dsh_turns[turn_id] = {"state": "done", "created": now_ts, "username": username, "result": gw.chat(text, session_id="dsh:" + username)}
+                            out = gw.chat(text, session_id="dsh:" + username)
+                            if out.get("ok"):
+                                out["display"] = {"markdown": out.get("reply", "")}
+                                out["speech"] = self._speech_text(out.get("reply", ""))
+                            Handler.dsh_turns[turn_id] = {"state": "done", "created": now_ts, "username": username, "result": out}
                         except Exception as exc:  # noqa: BLE001
                             Handler.dsh_turns[turn_id] = {"state": "done", "created": now_ts, "username": username, "result": {"ok": False, "code": "DSH_ERROR", "message": str(exc)[:300]}}
 
@@ -1907,13 +1911,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not res.get("ok"):
                     self._json(503, {"error": "ai_unavailable", "code": res.get("code"), "detail": res.get("message", ""), "retryable": bool(res.get("retryable"))})
                     return
-                self._json(200, {"reply": res.get("reply", ""), "session_id": res.get("session_id")})
+                reply = res.get("reply", "")
+                self._json(200, {"reply": reply, "session_id": res.get("session_id"), "display": {"markdown": reply}, "speech": self._speech_text(reply)})
                 return
             ok, reply = self._chat(text, session_id="web-" + str(_cu["username"] or "admin"))
             if not ok:
                 self._json(502, {"error": "ai_unavailable", "detail": reply})
                 return
-            self._json(200, {"reply": reply})
+            self._json(200, {"reply": reply, "display": {"markdown": reply}, "speech": self._speech_text(reply)})
             return
         self._json(404, {"error": "not found"})
 
@@ -2192,6 +2197,16 @@ class Handler(BaseHTTPRequestHandler):
             "platform": "termux" if "com.termux" in os.environ.get("PREFIX", "") else sys.platform,
             "audit": self.store.events(30),
         }
+
+    def _speech_text(self, text: str) -> dict:
+        raw = str(text or "")
+        raw = re.sub(r"```.*?```", " ", raw, flags=re.S)
+        raw = re.sub(r"`([^`]*)`", r"\1", raw)
+        raw = re.sub(r"!?\[[^\]]*\]\([^)]*\)", " ", raw)
+        raw = re.sub(r"https?://\S+", " ", raw)
+        raw = re.sub(r"[#>*_~|]", " ", raw)
+        raw = re.sub(r"\s+", " ", raw).strip()
+        return {"text": raw[:240], "interruptible": True}
 
     def _chat(self, text: str, session_id: str = "default") -> tuple[bool, str]:
         """返回 (ok, text)。连不上 AI 服务时 ok=False，由调用方映射 502，不按文本猜。
