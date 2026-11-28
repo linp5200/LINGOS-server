@@ -31,12 +31,19 @@ class DshGateway:
         self.root = Path(root)
         self.enabled = (os.environ.get("LINGOS_DSH_ENABLED", "0") == "1"
                         or os.environ.get("LINGOS_AI_ENGINE", "dsh").lower() == "dsh")
-        self.home = os.environ.get("LINGOS_DSH_HOME", "")
-        self.bin = os.environ.get("LINGOS_DSH_BIN", "")
+        self.home = os.environ.get("LINGOS_DSH_HOME", "").strip()
+        self.bin = os.environ.get("LINGOS_DSH_BIN", "").strip()
+        if not self.home and Path("/LINGOS/state/dsh/home").is_dir():
+            self.home = "/LINGOS/state/dsh/home"
+        if not self.bin and Path("/LINGOS/bin/dsh").is_file():
+            self.bin = "/LINGOS/bin/dsh"
         self.sdk_path = os.environ.get(
             "LINGOS_DSH_SDK_PATH", "/root/deepseek-harness-master/python/sdk/src"
         )
         self.profile = os.environ.get("LINGOS_DSH_PROFILE", "sdk-minimal")
+        if self.profile == "sdk-minimal" and self.home:
+            if (Path(self.home) / "profiles" / "sdk-minimal").is_dir() is False and (Path(self.home) / "profiles" / "sdk").is_dir():
+                self.profile = "sdk"
         self.provider = os.environ.get("LINGOS_DSH_PROVIDER", "deepseek-official")
         self.model = os.environ.get("LINGOS_DSH_MODEL", "deepseek-v4-flash")
         self.timeout = _float("LINGOS_DSH_TIMEOUT", 90.0, 10.0, 1800.0)
