@@ -39,6 +39,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lingos_device.manager import DeviceManager
 from c_bridge import CBridge
+try:
+    from dsh_gateway import DshGateway
+except Exception:  # optional until DSH runtime is installed
+    DshGateway = None
 
 def _detect_version() -> str:
     """版本单一事实源：env LINGOS_VERSION > 仓库 VERSION > /LINGOS/version。"""
@@ -994,6 +998,11 @@ class Handler(BaseHTTPRequestHandler):
             if not self._require("admin"):
                 return
             self._json(200, self.c_bridge.health())
+        if path == "/api/dsh/health":
+            if not self._require("admin"):
+                return
+            gw = getattr(self, "dsh_gateway", None)
+            self._json(200, gw.health() if gw is not None else {"state": "not-installed", "enabled": False})
             return
         if path == "/api/c/pair":
             if not self._require("admin"):
@@ -1817,6 +1826,14 @@ class Handler(BaseHTTPRequestHandler):
             if not text:
                 self._json(400, {"error": "empty"})
                 return
+            gw = getattr(self, "dsh_gateway", None)
+            if gw is not None and getattr(gw, "enabled", False):
+                res = gw.chat(text, session_id="dsh:" + str(_cu["username"] or "admin"))
+                if not res.get("ok"):
+                    self._json(503, {"error": "ai_unavailable", "code": res.get("code"), "detail": res.get("message", "")})
+                    return
+                self._json(200, {"reply": res.get("reply", ""), "session_id": res.get("session_id")})
+                return
             ok, reply = self._chat(text, session_id="web-" + str(_cu["username"] or "admin"))
             if not ok:
                 self._json(502, {"error": "ai_unavailable", "detail": reply})
@@ -2209,6 +2226,7 @@ def main() -> int:
     store = Store(root)
     Handler.store = store
     Handler.c_bridge = CBridge(root)
+    Handler.dsh_gateway = DshGateway(root) if DshGateway is not None else None
     Handler.manager = DeviceManager(store)
     Handler.web_dir = web
     Handler.lan = args.lan

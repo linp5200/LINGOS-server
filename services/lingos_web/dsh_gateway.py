@@ -1,0 +1,167 @@
+"""LING OS <-> DeepSeek Harness SDK gateway (Phase 1 skeleton).
+
+The gateway is deliberately opt-in. The existing Python AI server remains the
+default until the DSH runtime, tools, and recovery contract pass their tests.
+
+Environment:
+  LINGOS_DSH_ENABLED=1        enable the gateway
+  LINGOS_DSH_HOME             isolated DSH home (required when enabled)
+  LINGOS_DSH_BIN              executable `dsh` wrapper (required unless a runtime wheel is installed)
+  LINGOS_DSH_SDK_PATH         deepseek_harness source dir (development only)
+  LINGOS_DSH_PROFILE          sdk-minimal by default; full sdk currently blocks startup on this host
+  LINGOS_DSH_PROVIDER         deepseek-official
+  LINGOS_DSH_MODEL            deepseek-v4-flash
+  LINGOS_DSH_TIMEOUT          seconds; default 300
+  LINGOS_DSH_START_TIMEOUT    seconds; default 180
+"""
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+
+class DshGateway:
+    def __init__(self, root: Path, harness_factory=None) -> None:
+        self.root = Path(root)
+        self.enabled = os.environ.get("LINGOS_DSH_ENABLED", "0") == "1"
+        self.home = os.environ.get("LINGOS_DSH_HOME", "")
+        self.bin = os.environ.get("LINGOS_DSH_BIN", "")
+        self.sdk_path = os.environ.get(
+            "LINGOS_DSH_SDK_PATH", "/root/deepseek-harness-master/python/sdk/src"
+        )
+        self.profile = os.environ.get("LINGOS_DSH_PROFILE", "sdk-minimal")
+        self.provider = os.environ.get("LINGOS_DSH_PROVIDER", "deepseek-official")
+        self.model = os.environ.get("LINGOS_DSH_MODEL", "deepseek-v4-flash")
+        self.timeout = _float("LINGOS_DSH_TIMEOUT", 300.0, 30.0, 1800.0)
+        self.start_timeout = _float("LINGOS_DSH_START_TIMEOUT", 180.0, 30.0, 600.0)
+        self._factory = harness_factory
+        self._harness = None
+        self._lock = threading.RLock()
+        self._session_locks: Dict[str, threading.Lock] = {}
+        self._last_error = ""
+        self._started_at = 0.0
+
+    # ---------- lifecycle ----------
+    def _load_sdk(self):
+        if self._factory is not None:
+            return self._factory
+        if self.sdk_path not in sys.path:
+            sys.path.insert(0, self.sdk_path)
+        from deepseek_harness import DeepSeekHarness  # noqa: PLC0415
+
+        return DeepSeekHarness
+
+    def _ensure(self) -> bool:
+        if not self.enabled:
+            self._last_error = "DSH gateway disabled"
+            return False
+        if not self.home or not Path(self.home).is_dir():
+            self._last_error = "LINGOS_DSH_HOME missing"
+            return False
+        if not self.bin or not Path(self.bin).is_file():
+            self._last_error = "LINGOS_DSH_BIN missing"
+            return False
+        with self._lock:
+            if self._harness is not None:
+                return True
+            try:
+                factory = self._load_sdk()
+                self._harness = factory(
+                    dsh_home=self.home,
+                    dsh_bin=self.bin,
+                    profile=self.profile,
+                    cwd=str(self.root),
+                    provider=self.provider,
+                    model=self.model,
+                    initialize_timeout_seconds=self.start_timeout,
+                    request_timeout_seconds=self.timeout,
+                )
+                self._harness.start()
+                self._started_at = time.time()
+                self._last_error = ""
+                return True
+            except Exception as exc:  # noqa: BLE001
+                self._harness = None
+                self._last_error = f"{type(exc).__name__}: {exc}"[:500]
+                return False
+
+    def health(self) -> dict:
+        return {
+            "state": "connected" if self._harness is not None else ("disabled" if not self.enabled else "idle"),
+            "enabled": self.enabled,
+            "profile": self.profile,
+            "started_at": self._started_at,
+            "last_error": self._last_error,
+        }
+
+    def chat(self, text: str, session_id: str) -> dict:
+        if not self._ensure():
+            return {"ok": False, "code": "DSH_UNAVAILABLE", "message": self._last_error, "retryable": True}
+        text = str(text or "").strip()
+        if not text:
+            return {"ok": False, "code": "BAD_REQUEST", "message": "empty text"}
+        session_id = str(session_id or "default")[:160]
+        lock = self._session_locks.setdefault(session_id, threading.Lock())
+        if not lock.acquire(timeout=self.timeout):
+            return {"ok": False, "code": "DSH_BUSY", "message": "session busy", "retryable": True}
+        try:
+            result = self._harness.run(text, session_id=session_id)
+            reason = result.finish_reason
+            if reason == "error":
+                err = _last_error_event(result.events)
+                return {
+                    "ok": False,
+                    "code": "DSH_ERROR",
+                    "message": err or "DSH turn failed",
+                    "retryable": False,
+                    "session_id": session_id,
+                }
+            return {
+                "ok": True,
+                "reply": result.final_response,
+                "reason": reason,
+                "session_id": session_id,
+                "events": len(result.events),
+            }
+        except Exception as exc:  # noqa: BLE001
+            self._last_error = f"{type(exc).__name__}: {exc}"[:500]
+            return {"ok": False, "code": "DSH_ERROR", "message": self._last_error, "retryable": True}
+        finally:
+            lock.release()
+
+    def close(self) -> None:
+        with self._lock:
+            if self._harness is not None:
+                try:
+                    self._harness.close()
+                except Exception:
+                    pass
+                self._harness = None
+
+
+def _float(name: str, default: float, low: float, high: float) -> float:
+    try:
+        value = float(os.environ.get(name, str(default)))
+    except ValueError:
+        return default
+    return max(low, min(high, value))
+
+
+def _last_error_event(events) -> str:
+    for event in reversed(list(events or [])):
+        if not isinstance(event, dict):
+            continue
+        data = event.get("data") or {}
+        reason = data.get("reason") or {}
+        error = reason.get("error") or {}
+        message = error.get("message")
+        if isinstance(message, str) and message:
+            return message[:300]
+    return ""
+
+
+__all__ = ["DshGateway"]
