@@ -21,6 +21,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import smtplib
 import socket
 import sqlite3
@@ -41,8 +42,9 @@ from lingos_device.manager import DeviceManager
 from c_bridge import CBridge
 try:
     from dsh_gateway import DshGateway
-except Exception:  # optional until DSH runtime is installed
+except ImportError as _dsh_import_error:  # optional until DSH runtime is installed
     DshGateway = None
+    log("dsh_gateway import failed: %s" % _dsh_import_error, level="warn")
 
 def _detect_version() -> str:
     """版本单一事实源：env LINGOS_VERSION > 仓库 VERSION > /LINGOS/version。"""
@@ -2235,6 +2237,14 @@ def main() -> int:
     host = "0.0.0.0" if args.lan else "127.0.0.1"
     httpd = ThreadingHTTPServer((host, args.port), Handler)
     httpd.daemon_threads = True
+
+    def _term(_signum, _frame):
+        raise KeyboardInterrupt
+
+    try:
+        signal.signal(signal.SIGTERM, _term)
+    except Exception:
+        pass
     log(f"LING OS {VERSION} Web Desktop on http://{host}:{args.port} (root={root}, web={web})")
     if args.lan and Handler.pair_code:
         log("LAN mode: pair code =", Handler.pair_code)

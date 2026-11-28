@@ -11,7 +11,7 @@ Environment:
   LINGOS_DSH_PROFILE          sdk-minimal by default; full sdk currently blocks startup on this host
   LINGOS_DSH_PROVIDER         deepseek-official
   LINGOS_DSH_MODEL            deepseek-v4-flash
-  LINGOS_DSH_TIMEOUT          seconds; default 300
+  LINGOS_DSH_TIMEOUT          seconds; default 90 per turn
   LINGOS_DSH_START_TIMEOUT    seconds; default 180
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ class DshGateway:
         self.provider = os.environ.get("LINGOS_DSH_PROVIDER", "deepseek-official")
         self.model = os.environ.get("LINGOS_DSH_MODEL", "deepseek-v4-flash")
         self.timeout = _float("LINGOS_DSH_TIMEOUT", 90.0, 10.0, 1800.0)
-        self.start_timeout = _float("LINGOS_DSH_START_TIMEOUT", 90.0, 10.0, 600.0)
+        self.start_timeout = _float("LINGOS_DSH_START_TIMEOUT", 180.0, 30.0, 600.0)
         self._factory = harness_factory
         self._harness = None
         self._lock = threading.RLock()
@@ -68,7 +68,16 @@ class DshGateway:
             return False
         with self._lock:
             if self._harness is not None:
-                return True
+                proc = getattr(getattr(self._harness, "client", None), "_proc", None)
+                if proc is not None and proc.poll() is not None:
+                    try:
+                        self._harness.close()
+                    except Exception:
+                        pass
+                    self._harness = None
+                    self._fail_until = time.time() + 10.0
+                else:
+                    return True
             if time.time() < self._fail_until:
                 return False
             try:
@@ -123,10 +132,16 @@ class DshGateway:
             return {"ok": False, "code": "BAD_REQUEST", "message": "empty text"}
         session_id = str(session_id or "default")[:160]
         lock = self._session_locks.setdefault(session_id, threading.Lock())
-        if not lock.acquire(timeout=self.timeout):
+        if not lock.acquire(timeout=0.2):
             return {"ok": False, "code": "DSH_BUSY", "message": "session busy", "retryable": True}
         try:
-            result = self._harness.run(text, session_id=session_id)
+            watchdog = threading.Timer(self.timeout, self._abort_runtime)
+            watchdog.daemon = True
+            watchdog.start()
+            try:
+                result = self._harness.run(text, session_id=session_id)
+            finally:
+                watchdog.cancel()
             reason = result.finish_reason
             if reason != "completed":
                 err = _last_error_event(result.events)
@@ -145,16 +160,24 @@ class DshGateway:
                 "events": len(result.events),
             }
         except Exception as exc:  # noqa: BLE001
-            self._last_error = f"{type(exc).__name__}: {exc}"[:500]
-            try:
-                if self._harness is not None:
-                    self._harness.close()
-            except Exception:
-                pass
-            self._harness = None
+            name = type(exc).__name__
+            self._last_error = f"{name}: {exc}"[:500]
+            if name in ("TransportClosedError", "TimeoutError"):
+                self._abort_runtime()
+                self._fail_until = time.time() + 10.0
             return {"ok": False, "code": "DSH_ERROR", "message": self._last_error, "retryable": True}
         finally:
             lock.release()
+
+    def _abort_runtime(self) -> None:
+        """Close the shared runtime; unblocks a stuck Session.run with TransportClosedError."""
+        with self._lock:
+            if self._harness is not None:
+                try:
+                    self._harness.close()
+                except Exception:
+                    pass
+                self._harness = None
 
     def close(self) -> None:
         with self._lock:
