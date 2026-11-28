@@ -731,6 +731,14 @@ class Handler(BaseHTTPRequestHandler):
         Handler.mcp_pending[pid] = {"device_id": dev_id, "cmd": cmd, "args": args, "created": now_ts}
         digest = hashlib.sha256(json.dumps(args, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
         self.store.event("mcp", f"pending {pid[:8]} {dev_id} {cmd} args_sha256={digest} (not executed)")
+        try:
+            url = str(self.store.setting_get("notify_webhook", "") or "")
+            if url:
+                self._webhook_send(url, {"source": "ling-os", "kind": "mcp_pending",
+                                         "pending_id": pid, "device_id": dev_id, "cmd": cmd,
+                                         "text": "AI 请求操作设备，请到 MCP 管理页确认。"})
+        except Exception:
+            pass
         return {"ok": True, "pending_id": pid, "confirm_required": True,
                 "message": "需要管理员在 LING OS UI 确认；MCP 不会自动执行"}
 
