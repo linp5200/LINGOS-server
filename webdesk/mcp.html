@@ -43,6 +43,7 @@ document.addEventListener('click',async e=>{
   try{
     const r=await fetch('/api/mcp/approve',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({pending_id:b.dataset.approve})});
     const d=await r.json();
+    if(r.status===409 && d.changed===false){document.getElementById('err').textContent='设备状态没有变化（no-op），未计为失败。';b.disabled=false;return}
     if(!r.ok||!d.ok)throw new Error(d.error||'执行失败');
     await load();
   }catch(err){document.getElementById('err').textContent=err.message;b.disabled=false}

@@ -2423,7 +2423,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(value, list):
             return [self._mcp_clean(v) for v in value]
         if isinstance(value, str):
-            value = re.sub(r"(?i)(token|password|passwd|secret|api_key|apikey|auth|cookie|session|credential|private_key)\s*[=:]\s*([^&\s,}]+)", r"\1=***", value)
+            value = re.sub(r"(?i)(token|password|passwd|secret|api_key|apikey|sig|key|auth|cookie|session|credential|private_key)\s*[=:]\s*([^&\s,}]+)", r"\1=***", value)
             value = re.sub(r"(?i)Bearer\s+\S+", "Bearer ***", value)
             stripped = value.strip()
             if re.match(r"^(https?|rtsp|rtmp|onvif)://\S+$", stripped):

@@ -35,7 +35,7 @@ MCP 客户端发送 newline-delimited JSON-RPC：
 
 ## 安全
 
-- 仅接受专用 `LINGOS_MCP_TOKEN`，只可访问 `/api/mcp/*` 只读端点；它不能当 admin API token 用。
+- 仅接受专用 `LINGOS_MCP_TOKEN`，只可访问 `/api/mcp/*`：读端点 + 受管理员确认的写请求；它不能当 admin API token 用。
 - Web 侧用 `secrets.compare_digest` 校验；无 token fail-closed。
 - 读工具只读；写操作只有两阶段 pending，MCP 不能直接执行。
 - 使用 `ProxyHandler({})`，不跟随用户代理。

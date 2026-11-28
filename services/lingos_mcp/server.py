@@ -109,7 +109,7 @@ TOOLS = [
             "properties": {
                 "device_id": {"type": "string"},
                 "cmd": {"type": "string", "enum": ["on", "off", "toggle", "brightness", "lock", "unlock"]},
-                "args": {"type": "object", "additionalProperties": True},
+                "args": {"type": "object", "properties": {"value": {"type": "integer", "minimum": 0, "maximum": 100}}, "additionalProperties": False},
             },
             "required": ["device_id", "cmd"],
             "additionalProperties": False,
