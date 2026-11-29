@@ -86,6 +86,11 @@ if [ -f tests/test_ai_socket_bridge.py ]; then
 else
     note "无 ai.sock 桥测试"
 fi
+if [ -f tests/test_mqtt_endpoint.py ]; then
+    python3 tests/test_mqtt_endpoint.py 2>/tmp/syntax.err || { bad "MQTT 本地 broker"; cat /tmp/syntax.err; }
+else
+    note "无 MQTT 本地 broker"
+fi
 if [ -f tests/test_ha_endpoint.py ]; then
     python3 tests/test_ha_endpoint.py 2>/tmp/syntax.err || { bad "HA 本地端点"; cat /tmp/syntax.err; }
 else
