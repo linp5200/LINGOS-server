@@ -14,9 +14,23 @@ ALLOW_LEGACY="${LINGOS_ALLOW_LEGACY:-0}"
 log() { printf '[install-lingos] %s\n' "$*"; }
 die() { printf '[install-lingos] ERROR: %s\n' "$*" >&2; exit 1; }
 
-fetch() { # fetch URL OUT
-  if command -v wget >/dev/null 2>&1 && wget -q --timeout=30 --tries=2 -O "$2" "$1" 2>/dev/null; then return 0; fi
-  if command -v curl >/dev/null 2>&1 && curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 600 -o "$2" "$1" 2>/dev/null; then return 0; fi
+fetch() { # fetch URL OUT — direct first, then GitHub mirror fallbacks
+  local url="$1" out="$2" cand
+  local -a urls=("$url")
+  case "$url" in
+    https://github.com/*)
+      urls+=("https://gh-proxy.com/${url}" "https://ghproxy.net/${url}")
+      [ -n "${MIRROR:-}" ] && urls+=("${MIRROR%/}/${url}")
+      ;;
+    *)
+      [ -n "${MIRROR:-}" ] && urls+=("${MIRROR%/}/${url}")
+      ;;
+  esac
+  for cand in "${urls[@]}"; do
+    if command -v wget >/dev/null 2>&1 && wget -q --timeout=15 --tries=1 -O "$out" "$cand" 2>/dev/null; then return 0; fi
+    if command -v curl >/dev/null 2>&1 && curl -fL --retry 2 --retry-all-errors --connect-timeout 10 --max-time 300 -o "$out" "$cand" 2>/dev/null; then return 0; fi
+    rm -f "$out"
+  done
   return 1
 }
 ask_yn() { # prompt default-N
@@ -96,7 +110,6 @@ PY
 [ -n "${LVER:-}" ] || die "manifest 缺少版本"
 log "LINGOS ${LVER} (${ARCH})"
 
-[ -n "$MIRROR" ] && ASSET="${MIRROR%/}/${ASSET}"
 DL="$TMP/$ASSET"; DL="${DL##*/}"
 fetch "$ASSET" "$TMP/$DL" || die "LINGOS 资产下载失败"
 got="$(sha256sum "$TMP/$DL" | awk '{print $1}')"
