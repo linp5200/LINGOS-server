@@ -41,7 +41,8 @@ html[data-theme=dark] .drawer-mask,html[data-theme=dark] .modal-mask{background:
 html[data-theme=dark] .switch:not(.is-on)::before{background:#3a3b3d;border-color:#a2a4a6}
 html[data-theme=dark] .switch.is-on::before{background:var(--accent);border-color:var(--accent)}html[data-theme=dark] .switch i{background:#f5f5f5}
 
-.gate[hidden]{display:none}.gate{position:fixed;inset:0;z-index:200;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px}.gate-card{width:min(420px,100%);background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:22px;box-shadow:var(--shadow-lg)}.gate-card h1{font-size:20px;margin:0 0 6px}.gate-card p{color:var(--text-2);font-size:13px;margin:0 0 16px}.gate-card label{display:block;font-size:12px;color:var(--text-2);margin:12px 0 6px}.gate-card input{width:100%;height:40px;border:1px solid var(--border);border-radius:9px;background:var(--bg);padding:0 10px;font-size:14px}.gate-card .btn{width:100%;justify-content:center;margin-top:16px;height:40px}.gate-err{color:var(--danger);font-size:12px;min-height:18px;margin-top:8px}.gate a{color:var(--accent);font-size:12px}
+.gate[hidden]{display:none}.gate{position:fixed;inset:0;z-index:200;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px}.gate-card{width:min(430px,100%);background:var(--surface);border:1px solid var(--border-2);border-radius:16px;padding:24px;box-shadow:var(--shadow-lg)}.gate-brand{font-size:13px;font-weight:700;letter-spacing:.08em;color:var(--text-3);margin-bottom:10px}.gate-card h1{font-size:22px;margin:0 0 6px}.gate-card p{color:var(--text-2);font-size:13px;margin:0 0 10px}.gate-meta{display:flex;justify-content:space-between;gap:10px;font-size:11px;color:var(--text-3);margin:0 0 14px}.gate-card label{display:block;font-size:12px;color:var(--text-2);margin:12px 0 6px;font-weight:500}.gate-card input{width:100%;height:44px;border:1px solid #8b95a5;border-radius:9px;background:#fff;color:var(--text);padding:0 11px;font-size:14px;outline:none}.gate-card input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}.gate-card input::placeholder{color:#6b7280;opacity:1}.gate-card .btn{width:100%;justify-content:center;height:44px;margin-top:14px}.gate-card .btn.secondary{background:var(--surface);color:var(--text);border-color:var(--border-2)}.gate-hint{font-size:12px;color:var(--text-2);line-height:1.5;margin:7px 0 0}.gate-err{color:var(--danger);font-size:12px;margin-top:6px}.gate-err:empty{display:none}.gate a{color:var(--accent);font-size:12px}.gate input[aria-invalid=true]{border-color:var(--danger);box-shadow:0 0 0 3px rgba(236,19,19,.12)}html[data-theme=dark] .gate-card input{border-color:#aab3c2;background:#151517;color:var(--text)}
+
 #helpMask{position:fixed;inset:0;background:rgba(15,17,21,.45);z-index:210;display:none;place-items:center;padding:20px}#helpMask.show{display:grid}#helpCard{max-width:520px;width:100%;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:20px;box-shadow:var(--shadow-lg);max-height:85vh;overflow:auto}#helpCard h2{font-size:17px;margin:0 0 8px}#helpCard h3{font-size:13px;margin:16px 0 6px}#helpCard p,#helpCard li{font-size:13px;color:var(--text-2);line-height:1.6}#helpCard code{font-size:12px;background:var(--surface-2);padding:2px 5px;border-radius:5px}#helpCard .close{margin-left:auto}
 </style>
 <script>window.__LINGOS_LIVE__=null;</script></head>
@@ -87,10 +88,10 @@ let drawerReturn=null;
 function openDrawer(title,body){drawerReturn=document.activeElement;document.getElementById('drawerTitle').textContent=title;document.getElementById('drawerBody').innerHTML=body;drawer.inert=false;drawer.setAttribute('aria-hidden','false');drawer.classList.add('show');mask.classList.add('show');document.documentElement.style.setProperty('--drawer-top',Math.max(0,Math.round(innerHeight-drawer.offsetHeight))+'px');document.getElementById('drawerClose').focus();setBgInert(true)}
 function closeDrawer(){drawer.classList.remove('show');drawer.setAttribute('aria-hidden','true');drawer.inert=true;mask.classList.remove('show');document.documentElement.style.setProperty('--drawer-top','100dvh');setBgInert(false);if(drawerReturn&&drawerReturn.focus)drawerReturn.focus()}
 const rooms=LIVE&&Array.isArray(LIVE.rooms)&&LIVE.rooms.length?LIVE.rooms:['全部','客厅','主卧','门厅'];
-const devices=LIVE&&Array.isArray(LIVE.devices)&&LIVE.devices.length?LIVE.devices:[{i:'light',on:false,room:'客厅',name:'设备 A'},{i:'lock',on:false,room:'主卧',name:'设备 B'},{i:'camera',on:false,room:'门厅',name:'设备 C'},{i:'sensor',on:false,room:'客厅',name:'设备 D'},{i:'light',on:false,room:'主卧',name:'设备 E'},{i:'lock',on:false,room:'门厅',name:'设备 F'},{i:'camera',on:false,room:'客厅',name:'设备 G'},{i:'sensor',on:false,room:'主卧',name:'设备 H'}];
+const devices=LIVE&&Array.isArray(LIVE.devices)?LIVE.devices:[{i:'light',on:false,room:'客厅',name:'设备 A'},{i:'lock',on:false,room:'主卧',name:'设备 B'},{i:'camera',on:false,room:'门厅',name:'设备 C'},{i:'sensor',on:false,room:'客厅',name:'设备 D'},{i:'light',on:false,room:'主卧',name:'设备 E'},{i:'lock',on:false,room:'门厅',name:'设备 F'},{i:'camera',on:false,room:'客厅',name:'设备 G'},{i:'sensor',on:false,room:'主卧',name:'设备 H'}];
 function tile(d,n){return `<div class="tile"><button class="tile-main" data-device="${n}" aria-label="${esc(d.name)} 详情"><div class="tile-top"><span class="tile-ic">${svg(IC[d.i])}</span><span class="pill ${d.online===true?'ok':''}"><span class="dot"></span>${d.online===true?'在线':d.online===false?'离线':'未接入'}</span></div><div><div class="tile-name">${esc(d.name)}</div><div class="tile-state">${esc(d.stateLabel||'未接入')} · ${esc(d.room || '房间')}</div></div></button><div class="tile-foot"><span class="metric">${(!d.metric||d.metric==='—'||d.metric==='PVnodata'||d.metric==='True')?(d.online===false?'离线':d.i==='lock'?(d.on?'已上锁':'未上锁'):(d.i==='light'||d.i==='camera'?(d.on?'已开启':'已关闭'):'—')):esc(d.metric)}</span><button class="switch ${d.on?'is-on':''}" role="switch" aria-checked="${d.on}" data-toggle="${n}" aria-label="${esc(d.name)} 开关"><i></i></button></div></div>`}
 function grid(room){let out='';devices.forEach((d,i)=>{if(!room||d.room===room)out+=tile(d,i)});return out?`<div class="device-grid" id="deviceGrid">${out}</div>`:`<div class="empty"><b>该分类暂无设备</b><span>接入或切换分类后显示</span></div>`}
-function status(){const st=LIVE&&LIVE.stats||{};const evN=((LIVE&&LIVE.events)||[]).filter(e=>!['auth','user'].includes(e.kind)).length;const secN=devices.filter(d=>['lock','camera'].includes(d.i)).length;return `<div class="status-strip"><div class="stat"><span class="l">全屋状态</span><span class="v">${st.whole||'PVnodata'}</span></div><div class="stat"><span class="l">离线</span><span class="v pv">${st.offline||'0'}</span></div><div class="stat"><span class="l">安防</span><span class="v pv">${st.security&&st.security!=='PVnodata'?st.security:secN+' 台'}</span></div><div class="stat"><span class="l">今日事件</span><span class="v pv">${evN}</span></div></div>`}
+function status(){const st=LIVE&&LIVE.stats||{};const evN=((LIVE&&LIVE.events)||[]).filter(e=>!['auth','user'].includes(e.kind)).length;const secN=devices.filter(d=>['lock','camera'].includes(d.i)).length;return `<div class="status-strip"><div class="stat"><span class="l">全屋状态</span><span class="v">${st.whole||'PVnodata'}</span></div><div class="stat"><span class="l">离线</span><span class="v pv">${st.offline??'—'}</span></div><div class="stat"><span class="l">安防</span><span class="v pv">${st.security&&st.security!=='PVnodata'?st.security:secN+' 台'}</span></div><div class="stat"><span class="l">今日事件</span><span class="v pv">${evN}</span></div></div>`}
 function recentHome(){const all=(LIVE&&LIVE.events)||[];const list=all.filter(e=>!["auth","user"].includes(e.kind));if(!list.length)return `<div class="card"><div class="card-head"><h2>最近发生</h2><span class="muted">0</span></div><div class="empty"><b>暂无家庭事件</b><span>登录日志已归入系统/安全日志</span></div></div>`;const kindMap={device:"设备",security:"安全",c_cmd:"设备命令",alert:"告警",file:"文件",system:"系统",settings:"设置"};const fmt=t=>{try{return new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}).format(new Date(t))}catch{return t||""}};const human=d=>{d=String(d||"");let m=d.match(/^login (\S+) from (\S+)$/);if(m)return `管理员 ${m[1]} 从 ${m[2]} 登录`;return d};return `<div class="card"><div class="card-head"><h2>最近发生</h2><span class="muted">${list.length}</span></div><div class="rows">${list.slice(0,4).map(e=>`<div class="row" title="${esc(human(e.detail))}"><div class="grow"><div class="name">${esc(kindMap[e.kind]||e.kind||'事件')}</div><div class="sub">${esc(fmt(e.ts))}</div></div><span class="value">${esc(human(e.detail))}</span></div>`).join('')}</div></div>`}
 function securityHome(){const list=devices.filter(d=>['lock','camera'].includes(d.i));if(!list.length)return `<div class="card"><div class="card-head"><h2>安防</h2><span class="muted">0</span></div><div class="empty"><b>暂无安防设备</b><span>接入后显示门锁、摄像头、传感器</span></div></div>`;return `<div class="card"><div class="card-head"><h2>安防</h2><span class="muted">${list.length}</span></div><div class="rows">${list.map(d=>`<div class="row"><div class="grow"><div class="name">${esc(d.name)}</div><div class="sub">${esc(d.room||'未分区')}</div></div><span class="pill ${d.online===true?'ok':''}"><span class="dot"></span>${d.online===true?'在线':d.online===false?'离线':'未接入'}</span></div>`).join('')}</div></div>`}
 const pages={
@@ -134,14 +135,19 @@ if(LIVE){const _w=document.querySelector('.weather');if(_w)_w.remove();const _n=
 
 <div class="gate" id="gate">
   <div class="gate-card">
-    <h1>LING OS</h1>
+    <div class="gate-brand">LING OS</div>
+    <h1 id="gateTitle">首次使用</h1>
     <p id="gateSub">正在检查本机状态…</p>
-    <div id="gateForm" style="display:none">
-      <label for="gu">账号</label><input id="gu" autocomplete="username" placeholder="admin">
+    <div class="gate-meta"><span id="gateHost">本机安全入口</span><span id="gateStep"></span></div>
+    <form id="gateForm" style="display:none" autocomplete="on">
+      <label for="gu">管理员账号</label><input id="gu" autocomplete="username" placeholder="例如 admin">
       <label for="gp">密码</label><input id="gp" type="password" autocomplete="current-password" placeholder="至少 8 位">
-      <div class="gate-err" id="gateErr"></div>
-      <button class="btn primary" id="gateLogin">登录</button>
-    </div>
+      <div id="gpConfirmWrap" style="display:none"><label for="gp2">再输一次密码</label><input id="gp2" type="password" autocomplete="new-password" placeholder="再次输入"></div>
+      <p class="gate-hint" id="gateHint"></p>
+      <div class="gate-err" id="gateErr" role="alert"></div>
+      <button class="btn primary" id="gateLogin" type="submit">登录</button>
+      <button class="btn secondary" id="gateRetry" type="button" style="display:none">重试连接</button>
+    </form>
     <p style="margin-top:14px" id="gateAlt"></p>
   </div>
 </div>
@@ -162,29 +168,60 @@ if(LIVE){const _w=document.querySelector('.weather');if(_w)_w.remove();const _n=
 </div>
 <script>
 (async function(){
-  const gate=document.getElementById('gate'),sub=document.getElementById('gateSub'),err=document.getElementById('gateErr');
-  setTimeout(()=>{if(!gate.hidden&&!gate.dataset.ready){sub.textContent='无法连接 LING OS 后端，请检查服务后刷新。';document.getElementById('gateForm').style.display='block';}},8000);
-  try{
-    const h=await fetch('/api/health',{credentials:'same-origin'}).then(r=>r.json());
-    if(h.setup){gate.hidden=false;gate.dataset.ready='1';document.getElementById('gateForm').style.display='block';sub.textContent='首次使用，先创建管理员。之后这台设备就归你了。';const btn=document.getElementById('gateLogin');btn.textContent='创建管理员';btn.onclick=async()=>{err.textContent='';const u=document.getElementById('gu').value.trim(),p=document.getElementById('gp').value;if(!u||!p||p.length<8){err.textContent='账号必填，密码至少 8 位';return}btn.disabled=true;try{const r=await fetch('/api/setup',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u,password:p})});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'创建失败');location.reload()}catch(e){err.textContent=e.message;btn.disabled=false}};return;}
-    const me=await fetch('/api/me',{credentials:'same-origin'});
-    if(me.ok){gate.dataset.ready='1';gate.hidden=true;maybeOnboard();return;}
-    gate.hidden=false;gate.dataset.ready='1';document.getElementById('gateForm').style.display='block';sub.textContent='登录后管理设备、查看事件、使用 AI 管家。';
-    document.getElementById('gateAlt').innerHTML='首次使用？<a href="/legacy">打开首次配置</a>';
-    document.getElementById('gateLogin').onclick=async()=>{
-      err.textContent='';const u=document.getElementById('gu').value.trim(),p=document.getElementById('gp').value;
-      if(!u||!p){err.textContent='请输入账号和密码';return}
-      const r=await fetch('/api/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u,password:p})});
-      const d=await r.json().catch(()=>({}));
-      if(!r.ok){err.textContent=d.error==='invalid credentials'?'账号或密码错误':(d.error||'登录失败');return;}
-      location.reload();
-    };
-    document.getElementById('gp').addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('gateLogin').click()});
-  }catch(e){gate.hidden=false;document.getElementById('gateForm').style.display='block';sub.textContent='无法连接 LING OS 后端。';}
-  function maybeOnboard(){
-    try{if(localStorage.getItem('lo-onboarded'))return;localStorage.setItem('lo-onboarded','1')}catch{return}
-    const m=document.getElementById('helpMask');m.classList.add('show');
+  const gate=document.getElementById('gate'),form=document.getElementById('gateForm'),sub=document.getElementById('gateSub'),
+        err=document.getElementById('gateErr'),gu=document.getElementById('gu'),gp=document.getElementById('gp'),
+        gp2=document.getElementById('gp2'),confirmWrap=document.getElementById('gpConfirmWrap'),btn=document.getElementById('gateLogin'),
+        retry=document.getElementById('gateRetry'),alt=document.getElementById('gateAlt'),title=document.getElementById('gateTitle'),
+        step=document.getElementById('gateStep'),hint=document.getElementById('gateHint');
+  let setupMode=false,busy=false;
+  document.getElementById('gateHost').textContent=location.host||'本机安全入口';
+  function setMode(mode){
+    setupMode=mode==='setup';gate.hidden=false;form.style.display='block';retry.style.display='none';alt.textContent='';err.textContent='';
+    confirmWrap.style.display=setupMode?'block':'none';gp2.required=setupMode;gp.autocomplete=setupMode?'new-password':'current-password';
+    title.textContent=setupMode?'首次使用':'登录 LING OS';step.textContent=setupMode?'第 1 步 / 2':'安全登录';
+    sub.textContent=setupMode?'先创建管理员。之后这台设备就归你了。':'登录后管理设备、查看事件、使用 AI 管家。';
+    hint.textContent=setupMode?'密码至少 8 位；请再输一次确认。':'输入管理员密码。';
+    btn.textContent=setupMode?'创建管理员':'登录';
+    if(!setupMode)alt.innerHTML='忘记密码？<a href="/legacy">打开高级控制台</a>';
+    gate.dataset.ready='1';
   }
+  function fail(msg){
+    gate.hidden=false;form.style.display='none';retry.style.display='block';gate.dataset.ready='1';
+    title.textContent='无法连接';sub.textContent=msg;step.textContent='可重试';err.textContent='';
+  }
+  async function boot(){
+    gate.hidden=false;form.style.display='none';retry.style.display='none';sub.textContent='正在检查本机状态…';title.textContent='LING OS';step.textContent='';gate.dataset.ready='';
+    try{
+      const h=await fetch('/api/health',{credentials:'same-origin'}).then(r=>r.json());
+      if(h.setup){setMode('setup');return}
+      const me=await fetch('/api/me',{credentials:'same-origin'});
+      if(me.ok){gate.dataset.ready='1';gate.hidden=true;maybeOnboard();return}
+      setMode('login');
+    }catch(e){fail('无法连接 LING OS 后端。请确认服务已启动，然后重试。')}
+  }
+  async function submit(e){
+    if(e)e.preventDefault();if(busy)return;err.textContent='';
+    const u=gu.value.trim(),p=gp.value;
+    if(!u){err.textContent='请输入管理员账号';gu.setAttribute('aria-invalid','true');gu.focus();return}
+    gu.removeAttribute('aria-invalid');
+    if(p.length<8){err.textContent='密码至少 8 位';gp.setAttribute('aria-invalid','true');gp.focus();return}
+    gp.removeAttribute('aria-invalid');
+    if(setupMode&&p!==gp2.value){err.textContent='两次输入的密码不一致';gp2.setAttribute('aria-invalid','true');gp2.focus();return}
+    gp2.removeAttribute('aria-invalid');busy=true;btn.disabled=true;btn.textContent=setupMode?'创建中…':'登录中…';
+    try{
+      const url=setupMode?'/api/setup':'/api/login';
+      const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u,password:p})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(d.error==='invalid credentials'?'账号或密码错误':(d.detail||d.error||'操作失败'));
+      location.reload();
+    }catch(ex){err.textContent=ex.message||'操作失败';btn.disabled=false;btn.textContent=setupMode?'创建管理员':'登录'}
+    finally{busy=false}
+  }
+  form.addEventListener('submit',submit);
+  retry.addEventListener('click',boot);
+  setTimeout(()=>{if(!gate.hidden&&!gate.dataset.ready)fail('检查超时。请确认 LING OS 服务已启动，然后重试。')},8000);
+  function maybeOnboard(){try{if(localStorage.getItem('lo-onboarded'))return;localStorage.setItem('lo-onboarded','1')}catch{return}document.getElementById('helpMask').classList.add('show')}
+  boot();
 })();
 document.getElementById('helpBtn').onclick=()=>{document.getElementById('helpMask').classList.add('show');fetch('/api/health').then(r=>r.json()).then(h=>{const e=document.getElementById('helpVer');if(e)e.textContent='v'+(h.version||'')}).catch(()=>{})};
 document.getElementById('helpClose').onclick=()=>document.getElementById('helpMask').classList.remove('show');
