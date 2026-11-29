@@ -60,7 +60,7 @@ install_dsh_npm() {
   ensure_node "$nver" || die "Node $nver 不可用，无法安装 DSH"
   mkdir -p "$base/npm" "$base/home" "$base/bin" "$ROOT/etc"
   log "npm install $spec"
-  (cd "$base/npm" && "$NPM_BIN" install --no-audit --no-fund --ignore-scripts "$spec") || die "DSH npm 安装失败"
+  (cd "$base/npm" && "$NPM_BIN" install --no-audit --no-fund "$spec") || die "DSH npm 安装失败"
   cat > "$base/bin/dsh" <<WRAP
 #!/bin/sh
 exec "$NODE_BIN" "$base/npm/node_modules/@deepseek-ai/dsh/lib/bin.js" "\$@"
