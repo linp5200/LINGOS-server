@@ -120,22 +120,31 @@ void api_core_init(int force_network) {
 
     LOG_INFO_T("API", "Init", "OK", "API framework initialized (%d endpoints)", cnt);
 
-    /* 【修复】主程序跳过：若 lingosd 已运行（WS/HTTP 已由其独占），仅注册端点不重复启动 */
-    /* 【0.5.2】跳过前实测端口——lingosd 在但端口没起 → 兜底自起（防「无人监听」） */
+    /* Actual backend HTTP is 18080 (or LINGOS_HTTP_PORT), not the legacy
+     * 8080 from port_config_get(PORT_HTTP).  Checking 8080 made the main
+     * process think lingosd was dead and start a duplicate server, which
+     * caused the 2939/18080 BindFail warnings. */
+    int backend_http_port = 18080;
+    {
+        const char *hp = getenv("LINGOS_HTTP_PORT");
+        if (hp && hp[0]) {
+            int p = atoi(hp);
+            if (p > 0 && p < 65536) backend_http_port = p;
+        }
+    }
     if (!force_network && lingosd_alive()) {
         int ws_port = port_config_get(PORT_WS);
-        int http_port = port_config_get(PORT_HTTP);
         int ws_ok = port_listening(ws_port);
-        int http_ok = port_listening(http_port);
+        int http_ok = port_listening(backend_http_port);
         if (ws_ok && http_ok) {
             LOG_INFO_T("API", "Init", "SkipNetwork",
                        "lingosd running & ports live (ws=%d http=%d), skipping WS/HTTP (main process)",
-                       ws_port, http_port);
+                       ws_port, backend_http_port);
             return;
         }
         LOG_WARN_T("API", "Init", "FallbackStart",
                    "lingosd alive but ports NOT live (ws=%d:%d http=%d:%d) — starting in main process",
-                   ws_port, ws_ok, http_port, http_ok);
+                   ws_port, ws_ok, backend_http_port, http_ok);
     }
 
     /* 启动 WebSocket 服务器 */
@@ -148,12 +157,7 @@ void api_core_init(int force_network) {
     /* 启动 HTTP 服务器（如果可用）。
      * 0.13: lingos-web owns 8080; backend HTTP defaults to 18080 and can be
      * overridden with LINGOS_HTTP_PORT. */
-    int http_port = 18080;
-    const char *http_port_env = getenv("LINGOS_HTTP_PORT");
-    if (http_port_env && http_port_env[0]) {
-        int p = atoi(http_port_env);
-        if (p > 0 && p < 65536) http_port = p;
-    }
+    int http_port = backend_http_port;
     if (http_server_start(http_port) != 0) {
         LOG_WARN_T("API", "Init", "HTTPFail", "HTTP server failed to start");
     } else {
