@@ -233,7 +233,11 @@ if [ "$DIR" != "/LINGOS" ] && [ ! -d /LINGOS ]; then
 fi
 ROOT="${LINGOS_ROOT:-/LINGOS}"
 if [ -f "$ROOT/etc/lingos.env" ]; then set -a; . "$ROOT/etc/lingos.env"; set +a; fi
-if [ -f "$DIR/VERSION" ]; then export LINGOS_VERSION="$(cat "$DIR/VERSION")"; fi
+if [ -f "$DIR/VERSION" ]; then
+    export LINGOS_VERSION="$(cat "$DIR/VERSION")"
+elif [ -f "$DIR/version" ]; then
+    v="$(cat "$DIR/version")"; export LINGOS_VERSION="${v#LN-}"
+fi
 # 【0.4.3 先生裁决】数据根 = /LINGOS（config/state/data/models 全在这——沿用老配置）
 export LINGOS_VENV="$DIR/python"
 
