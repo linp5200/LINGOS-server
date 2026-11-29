@@ -147,7 +147,7 @@ if(LIVE){const _w=document.querySelector('.weather');if(_w)_w.remove();const _n=
 </div>
 <div id="helpMask" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
   <div id="helpCard">
-    <div style="display:flex;align-items:center"><h2 id="helpTitle">使用帮助</h2><button class="btn sm close" id="helpClose" aria-label="关闭">关闭</button></div>
+    <div style="display:flex;align-items:center"><h2 id="helpTitle">使用帮助 <span id="helpVer" class="muted" style="font-weight:400"></span></h2><button class="btn sm close" id="helpClose" aria-label="关闭">关闭</button></div>
     <p>LING OS 是设备与 AI 的统一入口。新版界面负责日常查看、设备开关和 AI 对话；高级配置在“高级控制台”。</p>
     <h3>启动 / 停止</h3>
     <p><code>cd /LINGOS</code><br><code>./lingos-control.sh start</code><br><code>./lingos-control.sh stop</code><br><code>./lingos-control.sh status</code></p>
@@ -185,7 +185,7 @@ if(LIVE){const _w=document.querySelector('.weather');if(_w)_w.remove();const _n=
     const m=document.getElementById('helpMask');m.classList.add('show');
   }
 })();
-document.getElementById('helpBtn').onclick=()=>document.getElementById('helpMask').classList.add('show');
+document.getElementById('helpBtn').onclick=()=>{document.getElementById('helpMask').classList.add('show');fetch('/api/health').then(r=>r.json()).then(h=>{const e=document.getElementById('helpVer');if(e)e.textContent='v'+(h.version||'')}).catch(()=>{})};
 document.getElementById('helpClose').onclick=()=>document.getElementById('helpMask').classList.remove('show');
 document.getElementById('helpMask').onclick=e=>{if(e.target.id==='helpMask')e.currentTarget.classList.remove('show')};
 </script>
