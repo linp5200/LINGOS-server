@@ -102,6 +102,17 @@ ENV
   log "DSH ${dver} installed via npm; SDK ${sver}"
 }
 
+dsh_existing_ok() { # dsh_existing_ok version
+  local ver="$1" base="$ROOT/state/dsh"
+  [ -x "$base/bin/dsh" ] || return 1
+  [ -x "$base/venv/bin/python" ] || return 1
+  local got
+  got="$("$base/bin/dsh" --version 2>/dev/null | head -1 || true)"
+  [ "$got" = "$ver" ] || [ "${got#* }" = "$ver" ] || return 1
+  "$base/venv/bin/python" -c 'import deepseek_harness' >/dev/null 2>&1 || return 1
+  return 0
+}
+
 [ "$(id -u)" = "0" ] || die "需要 root（或 Termux proot 内 root）"
 case "$(uname -m)" in aarch64|arm64) ARCH=aarch64;; x86_64|amd64) ARCH=x86_64;; *) die "不支持架构 $(uname -m)";; esac
 
@@ -153,7 +164,10 @@ m=json.load(open(sys.argv[1])); d=m.get('dsh',{}).get('runtime',{}).get(sys.argv
 print(d.get('url','') if isinstance(d,dict) else '')
 PY
 )"
-if [ -n "$DSH_URL" ]; then
+if dsh_existing_ok "$DSH_VER"; then
+  log "检测到已有 LINGOS 适配 DSH ${DSH_VER}，直接复用（不下载/不编译）"
+  DSH_REUSED=1
+elif [ -n "$DSH_URL" ]; then
   DSH_ASSET="$TMP/dsh-runtime.tar.gz"
   log "DSH ${DSH_VER} runtime"
   fetch "$DSH_URL" "$DSH_ASSET" || die "DSH runtime 下载失败"
@@ -174,7 +188,7 @@ PKG="$(find "$TMP" -maxdepth 1 -mindepth 1 -type d | head -1)"
 mkdir -p "$ROOT" "$ROOT/log"
 bash "$PKG/install.sh" "$ROOT"
 
-if [ -n "$DSH_URL" ]; then
+if [ "${DSH_REUSED:-0}" != "1" ] && [ -n "$DSH_URL" ]; then
   mkdir -p "$ROOT/state/dsh"
   tar -xzf "$DSH_ASSET" -C "$ROOT/state/dsh"
   log "DSH runtime 安装到 $ROOT/state/dsh"
