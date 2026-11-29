@@ -185,6 +185,8 @@ echo "==> 若无法运行，请确认宿主 glibc >= 2.35（Ubuntu 22.04+/Debian
 EOF
 chmod +x "$DEST/check_env.sh"
 
+cp -a "$ROOT/scripts/lingos-control.sh" "$DEST/lingos-control.sh" 2>/dev/null || true
+
 # ---------- 6. 启动包装（LD_LIBRARY_PATH 兜底 dlopen 场景 + 包根导出） ----------
 cat > "$DEST/start.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -311,6 +313,7 @@ fi
 cp -a "$DIR/start.sh" "$TARGET/start.sh" 2>/dev/null || true
 # 【0.4.4】伴随部署脚本（简便启停 + 依赖自检）
 [ -f "$DIR/check_deps.sh" ] && cp -a "$DIR/check_deps.sh" "$TARGET/" 2>/dev/null || true
+[ -f "$DIR/lingos-control.sh" ] && cp -a "$DIR/lingos-control.sh" "$TARGET/" 2>/dev/null || true
 [ -f "$DIR/lingos.sh" ]     && cp -a "$DIR/lingos.sh"     "$TARGET/" 2>/dev/null || true
 [ -d "$DIR/dsh" ] && cp -a "$DIR/dsh/." "$TARGET/dsh/" 2>/dev/null || true
 [ -f "$DIR/VERSION" ] && cp -a "$DIR/VERSION" "$TARGET/version" 2>/dev/null || true

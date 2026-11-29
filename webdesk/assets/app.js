@@ -551,7 +551,6 @@
     }
   }
 
-  var WEB_VERSION = '0.15';
 
   var TITLES = { home: '家宅防线', devices: '设备', files: '文件', security: '安全', ai: '管家', system: '系统', settings: '设置' };
 
@@ -1406,7 +1405,7 @@
       body =
         '<section class="panel-block">' +
           '<div class="kv-row"><span>设备名</span><b>' + esc((S.settings && S.settings.display_name) || '未命名') + '</b></div>' +
-          '<div class="kv-row"><span>版本</span><b><button class="linkish version-hit" data-act="version-tap">Web ' + WEB_VERSION + ' · 后台 ' + esc(S.health ? S.health.version : '—') + '</button></b></div>' +
+          '<div class="kv-row"><span>版本</span><b><button class="linkish version-hit" data-act="version-tap">Web ' + esc(S.health ? S.health.version : '—') + '</button></b></div>' +
           '<div class="kv-row"><span>后台</span><b>' + esc(apiBase || location.origin) + '</b></div>' +
           '<div class="kv-row"><span>平台</span><b>' + esc(S.health ? S.health.platform : '—') + '</b></div>' +
           '<div class="kv-row"><span>局域网</span><b>' + (S.health && S.health.lan ? '开' : '仅本机') + '</b></div>' +
