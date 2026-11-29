@@ -913,17 +913,19 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"username": usr["username"], "role": usr["role"]})
             return
-        if path in ("/preview", "/preview.html"):
-            if not self._require():
+        if path in ("/", "/next", "/preview", "/preview.html"):
+            is_preview = path in ("/preview", "/preview.html")
+            if is_preview and not self._require():
                 return
             try:
-                html = (self.web_dir / "preview.html").read_text(encoding="utf-8")
+                html = (self.web_dir / ("preview.html" if is_preview else "app.html")).read_text(encoding="utf-8")
             except Exception as e:
                 self._json(500, {"error": "preview unavailable", "detail": str(e)[:200]})
                 return
             rooms = ["全部"]
             devices = []
-            for d in self.store.devices():
+            signed_in = bool(self._user())
+            for d in (self.store.devices() if signed_in else []):
                 state = d.get("state") or {}
                 room = str(state.get("room") or "未分区")[:32]
                 if room not in rooms:
@@ -949,12 +951,13 @@ class Handler(BaseHTTPRequestHandler):
                     metric = "离线"
                 icon = {"light": "light", "lock": "lock", "camera": "camera", "sensor": "sensor"}.get(dtype, "sensor")
                 devices.append({
+                    "id": str(d.get("id") or ""),
                     "i": icon, "on": bool(state.get("on") or state.get("locked") or state.get("stream")),
                     "room": room, "name": str(d.get("name") or "设备")[:64],
                     "online": online, "stateLabel": "在线" if online else "离线",
                     "metric": metric[:32],
                 })
-            events = self.store.events(8)
+            events = self.store.events(8) if signed_in else []
             online_n = sum(1 for d in devices if d["online"])
             payload = {
                 "rooms": rooms,
@@ -2581,8 +2584,10 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             self._json(404, {"error": "not found"})
             return
-        if path in ("/", ""):
+        if path == "/legacy":
             path = "/index.html"
+        elif path in ("/", "/next"):
+            path = "/app.html"
         rel = path.lstrip("/")
         if ".." in Path(rel).parts:
             self._json(400, {"error": "bad path"})
