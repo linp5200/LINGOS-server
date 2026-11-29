@@ -2166,7 +2166,7 @@ class Handler(BaseHTTPRequestHandler):
 
                     def _work():
                         try:
-                            out = gw.chat(text, session_id="dsh:" + username)
+                            out = self._dsh_chat(gw, text, "dsh:" + username)
                             if out.get("ok"):
                                 out["display"] = {"markdown": out.get("reply", "")}
                                 out["speech"] = self._speech_text(out.get("reply", ""))
@@ -2177,7 +2177,7 @@ class Handler(BaseHTTPRequestHandler):
                     threading.Thread(target=_work, daemon=True).start()
                     self._json(202, {"ok": True, "async": True, "turn_id": turn_id})
                     return
-                res = gw.chat(text, session_id="dsh:" + str(_cu["username"] or "admin"))
+                res = self._dsh_chat(gw, text, "dsh:" + str(_cu["username"] or "admin"))
                 if not res.get("ok"):
                     self._json(503, {"error": "ai_unavailable", "code": res.get("code"), "detail": res.get("message", ""), "retryable": bool(res.get("retryable"))})
                     return
@@ -2467,6 +2467,14 @@ class Handler(BaseHTTPRequestHandler):
             "platform": "termux" if "com.termux" in os.environ.get("PREFIX", "") else sys.platform,
             "audit": self.store.events(30),
         }
+
+    def _dsh_chat(self, gw, text: str, session_id: str) -> dict:
+        """Retry once with a fresh session when the DSH store already has the
+        old session id (e.g. Web restarted while a session file survived)."""
+        out = gw.chat(text, session_id=session_id)
+        if not out.get("ok") and "already exists" in str(out.get("message") or "").lower():
+            out = gw.chat(text, session_id=session_id + ":r" + str(int(time.time())))
+        return out
 
     def _speech_text(self, text: str) -> dict:
         raw = str(text or "")
