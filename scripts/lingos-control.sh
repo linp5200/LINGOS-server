@@ -10,17 +10,17 @@ case "${1:-status}" in
     sleep 2; "$0" urls
     ;;
   stop)
-    pids="$(ps -eo pid,cmd | grep -E "$ROOT/(bin/|share/lingos_web/)" | grep -v grep | awk '{print $1}')"
+    pids="$(pgrep -f "^${ROOT}/(bin|share/lingos_web)/" 2>/dev/null || true)"
     [ -n "$pids" ] || { echo "没有运行中的 LING OS"; exit 0; }
     kill $pids 2>/dev/null || true
     sleep 2
-    left="$(ps -eo pid,cmd | grep -E "$ROOT/(bin/|share/lingos_web/)" | grep -v grep | awk '{print $1}')"
+    left="$(pgrep -f "^${ROOT}/(bin|share/lingos_web)/" 2>/dev/null || true)"
     [ -z "$left" ] || kill -9 $left 2>/dev/null || true
     echo "已停止"
     ;;
   restart) "$0" stop; "$0" start ;;
   status)
-    running="$(ps -eo pid,cmd | grep -E "$ROOT/(bin/|share/lingos_web/)" | grep -v grep | wc -l)"
+    running="$(pgrep -f "^${ROOT}/(bin|share/lingos_web)/" 2>/dev/null | wc -l)"
     echo "进程数: $running"
     [ -f "$ROOT/VERSION" ] && echo "版本: $(cat "$ROOT/VERSION")"
     ss -ltn 2>/dev/null | grep -E ':(8080|8081|18080|2939)\b' || true
