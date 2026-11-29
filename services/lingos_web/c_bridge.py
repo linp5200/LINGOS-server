@@ -232,12 +232,13 @@ class CBridge:
             return {"ok": False, "code": "C_WRITE_DISABLED", "message": "写命令尚未开放（Phase 1 只读）"}
         if args not in (None, {}):
             return {"ok": False, "code": "BAD_ARGS", "message": "Phase 1 只允许空 args"}
-        body = json.dumps({"url": "lingos://control/" + cmd}, ensure_ascii=False).encode("utf-8")
-        if len(body) > MAX_BODY:
-            return {"ok": False, "code": "BAD_REQUEST", "message": "body too large"}
+        # C POST /api/control on some builds misroutes the action; the
+        # documented GET form is stable and sufficient for Phase 1 read-only.
+        from urllib.parse import quote
         req = urllib.request.Request(
-            self.http + "/api/control", data=body, method="POST",
-            headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.token},
+            self.http + "/api/control?command=" + quote(cmd, safe=""),
+            method="GET",
+            headers={"Authorization": "Bearer " + self.token},
         )
         try:
             with _OPENER.open(req, timeout=self.timeout) as resp:
