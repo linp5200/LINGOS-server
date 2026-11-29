@@ -190,7 +190,7 @@ if(LIVE){const _w=document.querySelector('.weather');if(_w)_w.remove();const _n=
     title.textContent='无法连接';sub.textContent=msg;step.textContent='可重试';err.textContent='';
   }
   async function boot(){
-    gate.hidden=false;form.style.display='none';retry.style.display='none';sub.textContent='正在检查本机状态…';title.textContent='LING OS';step.textContent='';gate.dataset.ready='';
+    gate.hidden=false;form.style.display='none';retry.style.display='none';sub.textContent='正在检查本机状态…';title.textContent='';step.textContent='';gate.dataset.ready='';
     try{
       const h=await fetch('/api/health',{credentials:'same-origin'}).then(r=>r.json());
       if(h.setup){setMode('setup');return}
