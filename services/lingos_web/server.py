@@ -1228,6 +1228,19 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"acl": self.store.acl_rows()})
             return
+        if path == "/api/auth/pending":
+            usr = self._require("admin")
+            if not usr:
+                return
+            try:
+                from ai_socket_bridge import _auth_call
+                out = _auth_call({"cmd": "pending"})
+            except Exception as exc:
+                self._json(503, {"error": "auth service unavailable", "detail": str(exc)[:200]})
+                return
+            rid = out.get("request_id") or out.get("req_id") or ""
+            self._json(200, {"ok": True, "request_id": rid, "has_pending": bool(rid), "raw": out})
+            return
         if path == "/api/security":
             if not self._require():
                 return
@@ -1334,6 +1347,25 @@ class Handler(BaseHTTPRequestHandler):
         body = {} if path == "/api/restore" else self._read_json()
         if not isinstance(body, dict):
             self._json(400, {"error": "请求体必须是 JSON 对象"})
+            return
+        if path == "/api/auth/respond":
+            usr = self._require("admin")
+            if not usr:
+                return
+            rid = str(body.get("request_id") or "").strip()
+            decision = str(body.get("decision") or "").lower()
+            if not rid:
+                self._json(400, {"error": "request_id required"})
+                return
+            action = "approve" if decision in ("approve", "approved", "yes", "ok", "allow", "always") else "reject"
+            try:
+                from ai_socket_bridge import _auth_call
+                out = _auth_call({"cmd": action, "request_id": rid})
+            except Exception as exc:
+                self._json(503, {"error": "auth service unavailable", "detail": str(exc)[:200]})
+                return
+            self.store.event("auth", f"{usr['username']} {action} {rid[:60]}")
+            self._json(200 if out.get("status") == "ok" else 502, {"ok": out.get("status") == "ok", "decision": action, "auth": out})
             return
         if path == "/api/mcp/token":
             usr = self._require("admin")
