@@ -18,9 +18,21 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}.c
 <main class="wrap">
   <div class="head"><div><h1>MCP 待确认</h1><p>AI 只能发起请求，必须由管理员在这里确认后才会执行。</p></div><button id="refresh">刷新</button></div>
   <div id="list"></div>
+  <h2 style="font-size:16px;margin:24px 0 8px">AI 授权请求</h2>
+  <div id="auth"></div>
   <div id="err" class="err"></div>
 </main>
 <script>
+async function loadAuth(){
+  const el=document.getElementById('auth');
+  try{
+    const r=await fetch('/api/auth/pending',{credentials:'same-origin'});
+    if(!r.ok){el.innerHTML='';return}
+    const d=await r.json();
+    if(!d.request_id){el.innerHTML='<div class="empty">没有待处理的 AI 授权请求。</div>';return}
+    el.innerHTML='<article class="card"><div class="row"><div><b>AI 授权请求</b><div class="meta">'+escapeHtml(d.request_id)+'</div></div><div class="actions"><button data-auth-deny="'+escapeHtml(d.request_id)+'">拒绝</button><button class="primary" data-auth-allow="'+escapeHtml(d.request_id)+'">批准</button></div></div></article>';
+  }catch(e){el.innerHTML=''}
+}
 async function load(){
   const list=document.getElementById('list'),err=document.getElementById('err');
   err.textContent='';
@@ -37,6 +49,8 @@ function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;',
 document.addEventListener('click',async e=>{
   const reject=e.target.closest('[data-reject]');
   if(reject){reject.disabled=true;try{const r=await fetch('/api/mcp/reject',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({pending_id:reject.dataset.reject})});if(!r.ok)throw new Error('拒绝失败');await load()}catch(err){document.getElementById('err').textContent=err.message;reject.disabled=false}return}
+  const auth=e.target.closest('[data-auth-allow],[data-auth-deny]');
+  if(auth){const rid=auth.dataset.authAllow||auth.dataset.authDeny;const decision=auth.dataset.authAllow?'approve':'reject';auth.disabled=true;try{const r=await fetch('/api/auth/respond',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:rid,decision})});if(!r.ok)throw new Error('授权处理失败');await loadAuth()}catch(err){document.getElementById('err').textContent=err.message;auth.disabled=false}return}
   const b=e.target.closest('[data-approve]');if(!b)return;
   if(!confirm('确认执行这个设备命令？'))return;
   b.disabled=true;
@@ -49,7 +63,7 @@ document.addEventListener('click',async e=>{
   }catch(err){document.getElementById('err').textContent=err.message;b.disabled=false}
 });
 document.getElementById('refresh').onclick=load;
-load();setInterval(load,5000);
+load();loadAuth();setInterval(load,5000);setInterval(loadAuth,5000);
 </script>
 </body>
 </html>
