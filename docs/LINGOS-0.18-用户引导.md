@@ -64,3 +64,29 @@ export LINGOS_DSH_BIN=/LINGOS/bin/dsh
 ```
 
 `dsh/lingos-bundle` 用于把 `mcp__lingos__*` 工具挂进 DSH profile。
+
+## 启动、停止、查看前端
+
+安装完成后：
+
+```bash
+cd /LINGOS
+
+./lingos-control.sh start     # 后台启动
+./lingos-control.sh stop      # 停止
+./lingos-control.sh restart   # 重启
+./lingos-control.sh status    # 状态
+./lingos-control.sh urls      # 打印前端地址
+```
+
+前端地址：
+
+```text
+新版 Web:  http://<本机IP>:8081/
+旧版 C UI: http://<本机IP>:8080/
+MCP 确认:  http://<本机IP>:8081/mcp.html
+```
+
+如果直接 `./start.sh`，会前台运行并显示日志；关闭用 `Ctrl-C`。
+
+`lingos-control.sh` 会同时停止 `bin/` 和 `share/lingos_web/` 下的进程，避免只关一半。
