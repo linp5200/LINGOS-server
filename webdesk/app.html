@@ -165,7 +165,7 @@ if(LIVE){const _w=document.querySelector('.weather');if(_w)_w.remove();const _n=
   const gate=document.getElementById('gate'),sub=document.getElementById('gateSub'),err=document.getElementById('gateErr');
   try{
     const h=await fetch('/api/health',{credentials:'same-origin'}).then(r=>r.json());
-    if(!h.setup){gate.hidden=false;sub.textContent='首次使用，请先创建管理员。';document.getElementById('gateForm').innerHTML='<p>还没有初始化。请打开首次配置页面。</p><a class="btn primary" href="/legacy" style="justify-content:center">打开首次配置</a>';return;}
+    if(!h.setup){gate.hidden=false;sub.textContent='首次使用，先创建管理员。之后这台设备就归你了。';const btn=document.getElementById('gateLogin');btn.textContent='创建管理员';btn.onclick=async()=>{err.textContent='';const u=document.getElementById('gu').value.trim(),p=document.getElementById('gp').value;if(!u||!p||p.length<8){err.textContent='账号必填，密码至少 8 位';return}btn.disabled=true;try{const r=await fetch('/api/setup',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u,password:p})});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'创建失败');location.reload()}catch(e){err.textContent=e.message;btn.disabled=false}};return;}
     const me=await fetch('/api/me',{credentials:'same-origin'});
     if(me.ok){gate.hidden=true;maybeOnboard();return;}
     gate.hidden=false;sub.textContent='登录后管理设备、查看事件、使用 AI 管家。';
