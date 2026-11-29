@@ -50,7 +50,16 @@ node_ok() {
 
 ensure_node() {
   local need="$1" arch url tmp
-  if node_ok "$need"; then NODE_BIN="$(command -v node)"; NPM_BIN="$(command -v npm)"; return 0; fi
+  if node_ok "$need" && command -v npm >/dev/null 2>&1; then
+    NODE_BIN="$(command -v node)"; NPM_BIN="$(command -v npm)"
+    log "使用本机 Node $(node --version)（满足 >=${need}，不下载）"
+    return 0
+  fi
+  if node_ok "$need"; then
+    log "本机 Node $(node --version) 可用但缺 npm，改为下载隔离 Node ${need}"
+  else
+    log "本机 Node 不可用或版本过低（需要 >=${need}），下载隔离 Node ${need}"
+  fi
   case "$ARCH" in aarch64) arch=arm64;; *) arch=x64;; esac
   url="https://nodejs.org/dist/v${need}/node-v${need}-linux-${arch}.tar.xz"
   tmp="$TMP/node.tar.xz"
