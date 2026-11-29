@@ -16,19 +16,21 @@ die() { printf '[install-lingos] ERROR: %s\n' "$*" >&2; exit 1; }
 
 fetch() { # fetch URL OUT — direct first, then GitHub mirror fallbacks
   local url="$1" out="$2" cand
-  local -a urls=("$url")
+  local -a urls=()
   case "$url" in
     https://github.com/*)
-      urls+=("https://gh-proxy.com/${url}" "https://ghproxy.net/${url}")
+      # GitHub HTTPS is unreliable here; mirror first, direct last.
       [ -n "${MIRROR:-}" ] && urls+=("${MIRROR%/}/${url}")
+      urls+=("https://gh-proxy.com/${url}" "https://ghproxy.net/${url}" "$url")
       ;;
     *)
       [ -n "${MIRROR:-}" ] && urls+=("${MIRROR%/}/${url}")
+      urls+=("$url")
       ;;
   esac
   for cand in "${urls[@]}"; do
-    if command -v wget >/dev/null 2>&1 && wget -q --timeout=15 --tries=1 -O "$out" "$cand" 2>/dev/null; then return 0; fi
-    if command -v curl >/dev/null 2>&1 && curl -fL --retry 2 --retry-all-errors --connect-timeout 10 --max-time 300 -o "$out" "$cand" 2>/dev/null; then return 0; fi
+    if command -v wget >/dev/null 2>&1 && wget -q --timeout=10 --tries=1 -O "$out" "$cand" 2>/dev/null; then return 0; fi
+    if command -v curl >/dev/null 2>&1 && curl -fL --retry 2 --retry-all-errors --connect-timeout 6 --max-time 300 -o "$out" "$cand" 2>/dev/null; then return 0; fi
     rm -f "$out"
   done
   return 1
