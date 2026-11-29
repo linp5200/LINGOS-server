@@ -28,7 +28,7 @@ case "${1:-status}" in
     ;;
   urls|url)
     echo "新版 Web:   http://127.0.0.1:8081/"
-    echo "旧版 C UI:  http://127.0.0.1:8080/"
+    echo "旧版控制台: http://127.0.0.1:8081/legacy"
     echo "MCP 确认:   http://127.0.0.1:8081/mcp.html"
     ;;
   *) echo "用法: $0 start|stop|restart|status|urls"; exit 2 ;;
