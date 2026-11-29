@@ -40,6 +40,13 @@ ensure_node() {
   tmp="$TMP/node.tar.xz"
   log "下载 Node ${need}: $url"
   fetch "$url" "$tmp" || return 1
+  if fetch "https://nodejs.org/dist/v${need}/SHASUMS256.txt" "$TMP/node-SHASUMS256.txt"; then
+    want="$(grep " $(basename "$url")$" "$TMP/node-SHASUMS256.txt" | awk '{print $1}' | head -1)"
+    got="$(sha256sum "$tmp" | awk '{print $1}')"
+    [ -z "$want" ] || [ "$want" = "$got" ] || die "Node SHA256 不匹配"
+  else
+    log "WARN: 无法取得 Node SHASUMS256.txt，跳过校验"
+  fi
   mkdir -p "$ROOT/state/toolchain"
   tar -xJf "$tmp" -C "$ROOT/state/toolchain" || return 1
   NODE_DIR="$(find "$ROOT/state/toolchain" -maxdepth 1 -type d -name "node-v${need}-*" | head -1)"
@@ -53,7 +60,7 @@ install_dsh_npm() {
   ensure_node "$nver" || die "Node $nver 不可用，无法安装 DSH"
   mkdir -p "$base/npm" "$base/home" "$base/bin" "$ROOT/etc"
   log "npm install $spec"
-  (cd "$base/npm" && "$NPM_BIN" install --no-audit --no-fund "$spec") || die "DSH npm 安装失败"
+  (cd "$base/npm" && "$NPM_BIN" install --no-audit --no-fund --ignore-scripts "$spec") || die "DSH npm 安装失败"
   cat > "$base/bin/dsh" <<WRAP
 #!/bin/sh
 exec "$NODE_BIN" "$base/npm/node_modules/@deepseek-ai/dsh/lib/bin.js" "\$@"
