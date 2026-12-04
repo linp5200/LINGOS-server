@@ -409,7 +409,7 @@ class WebTest(unittest.TestCase):
 
     def test_12c_api_token_has_bounded_ttl(self):
         self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
-        st, body = self.req("POST", "/api/token", {"name": "ttl-check"})
+        st, body = self.req("POST", "/api/token", {"name": "app"})
         self.assertEqual(st, 200)
         raw = json.loads(body)["token"]
         h = hashlib.sha256(raw.encode()).hexdigest()
@@ -418,6 +418,11 @@ class WebTest(unittest.TestCase):
         self.assertIsNotNone(row[0])
         self.assertGreater(row[0], _t.time() + 20 * 3600)
         self.assertLess(row[0], _t.time() + 28 * 3600)
+        WebTest.cookie = ""
+        st, _ = self.req("POST", "/api/chat", {"text": "hi"},
+                         extra_headers={"Authorization": "Bearer " + raw})
+        self.assertEqual(st, 403)  # device/app token cannot open the AI agent
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
 
     def test_13_options_guards(self):
         """内核设置：admin、固定项、危险项二次确认、未知键、布尔类型。"""

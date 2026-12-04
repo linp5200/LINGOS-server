@@ -811,6 +811,25 @@ class Handler(BaseHTTPRequestHandler):
         self._json(403, {"error": "root key required", "code": "root_key_required"})
         return False
 
+    def _limited_device_token(self) -> bool:
+        """Paired/app tokens must not act as a human admin chat session."""
+        auth = self.headers.get("Authorization", "")
+        if not auth.startswith("Bearer "):
+            return False
+        raw = auth[7:].strip()
+        if not raw or len(raw) > 200:
+            return False
+        h = hashlib.sha256(raw.encode()).hexdigest()
+        try:
+            with self.store.lock:
+                row = self.store.conn.execute(
+                    "SELECT name FROM api_tokens WHERE token_hash=? AND revoked=0", (h,)
+                ).fetchone()
+            name = str(row[0] or "") if row else ""
+            return name.startswith("paired:") or name == "app"
+        except Exception:
+            return False
+
     def _require(self, role: str | None = None):
         u = self._user()
         if not u:
@@ -2237,6 +2256,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if _cu["role"] != "admin":
                 self._json(403, {"error": "admin required"})
+                return
+            if self._limited_device_token():
+                self._json(403, {"error": "device token cannot open the AI agent", "code": "scope_denied"})
                 return
             text = str(body.get("text") or "").strip()
             if not text:
