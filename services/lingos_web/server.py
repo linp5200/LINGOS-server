@@ -2747,6 +2747,29 @@ def load_ai_env(root: Path) -> None:
         pass
 
 
+def normalize_c_ai_config(root: Path) -> None:
+    """Keep the C status in step with the DSH-only product after upgrades.
+
+    Older installs persist backend=ollama in ai_config.json.  DSH owns model
+    routing now, so the C status should not claim a retired local Ollama
+    backend.  Explicit LINGOS_AI_ENGINE=legacy is left untouched.
+    """
+    if os.environ.get("LINGOS_AI_ENGINE", "dsh").lower() == "legacy":
+        return
+    path = root / "system" / "config" / "ai_config.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("backend") != "ollama":
+            return
+        data["backend"] = "deepseek"
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except (OSError, ValueError):
+        pass
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.environ.get("LINGOS_ROOT", "/LINGOS"))
@@ -2764,6 +2787,7 @@ def main() -> int:
     store = Store(root)
     Handler.store = store
     load_ai_env(root)
+    normalize_c_ai_config(root)
     if store.user_count() == 0:
         code = "".join(secrets.choice("0123456789") for _ in range(8))
         Handler.setup_code = code
