@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """lingos-web 0.13 冒烟/负向测试（unittest）。"""
+import hashlib
 import http.client
 import json
 import os
 import sys
 import tempfile
 import threading
+import time as _t
 import unittest
 from pathlib import Path
 
@@ -396,6 +398,26 @@ class WebTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertNotIn("secret", json.dumps(json.loads(body)["cameras"]))
         self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+
+    def test_12b_ai_key_requires_reauth(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        st, body = self.req("POST", "/api/ai/key", {"api_key": "sk-test-12345678"})
+        self.assertEqual(st, 403)
+        self.assertEqual(json.loads(body).get("code"), "reauth_required")
+        st, _ = self.req("POST", "/api/ai/key", {"api_key": "sk-test-12345678", "password": "wrongpass"})
+        self.assertEqual(st, 403)
+
+    def test_12c_api_token_has_bounded_ttl(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        st, body = self.req("POST", "/api/token", {"name": "ttl-check"})
+        self.assertEqual(st, 200)
+        raw = json.loads(body)["token"]
+        h = hashlib.sha256(raw.encode()).hexdigest()
+        row = self.store.conn.execute("SELECT expires FROM api_tokens WHERE token_hash=?", (h,)).fetchone()
+        self.assertIsNotNone(row)
+        self.assertIsNotNone(row[0])
+        self.assertGreater(row[0], _t.time() + 20 * 3600)
+        self.assertLess(row[0], _t.time() + 28 * 3600)
 
     def test_13_options_guards(self):
         """内核设置：admin、固定项、危险项二次确认、未知键、布尔类型。"""
