@@ -15,13 +15,20 @@ from c_bridge import CBridge  # noqa: E402
 
 
 class FakeC(BaseHTTPRequestHandler):
-    def do_POST(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(length)
+    def _ok(self):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
-        self.wfile.write(json.dumps({"status": "ok", "echo": json.loads(body)}).encode())
+        self.wfile.write(json.dumps({"status": "ok", "code": 0, "data": {}}).encode())
+
+    def do_GET(self):
+        # CBridge uses the stable authenticated GET /api/control form.
+        self._ok()
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(length)
+        self._ok()
 
     def log_message(self, *args):
         pass
