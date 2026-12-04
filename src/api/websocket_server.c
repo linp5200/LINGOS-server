@@ -880,6 +880,11 @@ static void process_client_message(ws_client_t *client, const char *msg) {
                            cmdname[0] ? cmdname : "?", client->id, (int)strlen(msg));
             }
             /* API 日志移到 ws_forward_command（req+resp 一行式——防双记） */
+            if (strncmp(cmdname, "nook_ask", 8) == 0) {
+                send_ws_frame(client->fd,
+                    "{\"type\":\"command_response\",\"data\":{\"status\":\"error\",\"code\":\"scope_denied\",\"msg\":\"nook_ask disabled\"}}");
+                return;
+            }
         }
         ws_forward_command(client, msg, cmdname);
         return;

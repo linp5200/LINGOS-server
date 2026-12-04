@@ -25,6 +25,7 @@
 #include "nook.h"
 #include "system_health.h"
 #include "connection_handler.h"
+#include "../lib/cJSON/cJSON.h"
 #include "port_config.h"
 #include "api_routes.h"      /* 【第 4 期】技能路由（此前 api_routes.c 全模块零调用者） */
 #include "control_url.h"     /* 【第 4 期】Control URL 统一控制入口 */
@@ -400,6 +401,21 @@ static void api_cmd_forward(struct MHD_Connection *connection, const char *body)
         send_json_response(connection, MHD_HTTP_BAD_REQUEST,
                            "{\"status\":\"error\",\"msg\":\"empty body\"}");
         return;
+    }
+    /* Never let any C-plane token carry nook_ask into the agent socket;
+     * device tokens are not scoped for the AI bash plane. */
+    {
+        cJSON *root = cJSON_Parse(body);
+        cJSON *cmd = root ? cJSON_GetObjectItemCaseSensitive(root, "cmd") : NULL;
+        if (cJSON_IsString(cmd) && cmd->valuestring &&
+            strncmp(cmd->valuestring, "nook_ask", 8) == 0) {
+            cJSON_Delete(root);
+            send_json_response(connection, MHD_HTTP_FORBIDDEN,
+                               "{\"status\":\"error\",\"code\":\"scope_denied\","
+                               "\"msg\":\"nook_ask is disabled on the C command plane\"}");
+            return;
+        }
+        if (root) cJSON_Delete(root);
     }
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) {

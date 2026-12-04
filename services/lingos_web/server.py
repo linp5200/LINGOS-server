@@ -811,6 +811,25 @@ class Handler(BaseHTTPRequestHandler):
         self._json(403, {"error": "root key required", "code": "root_key_required"})
         return False
 
+    def _bearer_forbidden(self, path: str, method: str) -> bool:
+        """Bearer tokens are a device/MCP plane, never a human admin session.
+
+        Only the tiny device/MCP allowlist below accepts a Bearer token.  Every
+        admin, settings, backup, filesystem and AI route therefore needs the
+        human session cookie (or a root-key header), which closes token-name
+        bypasses and token -> admin-session escalation through backups.
+        """
+        auth = self.headers.get("Authorization", "")
+        if not auth.startswith("Bearer "):
+            return False
+        if method == "GET" and path in ("/api/me", "/api/health", "/api/c/health", "/api/devices"):
+            return False
+        if method == "POST" and path.startswith("/api/devices/") and path.endswith("/command"):
+            return False
+        if path.startswith("/api/mcp/"):
+            return False
+        return True
+
     def _limited_device_token(self) -> bool:
         """Paired/app tokens must not act as a human admin chat session."""
         auth = self.headers.get("Authorization", "")
@@ -939,6 +958,57 @@ class Handler(BaseHTTPRequestHandler):
                 "time": iso(),
             })
             return
+        if path == "/api/live":
+            usr = self._require()
+            if not usr:
+                return
+            rooms = ["全部"]
+            devices = []
+            for d in self.store.devices():
+                state = d.get("state") or {}
+                room = str(state.get("room") or "未分区")[:32]
+                if room not in rooms:
+                    rooms.append(room)
+                online = bool(d.get("online"))
+                dtype = d.get("type")
+                metric = ""
+                if "brightness" in state:
+                    metric = f"亮度 {state['brightness']}%"
+                elif "temperature" in state:
+                    metric = f"{state['temperature']}°C"
+                elif "humidity" in state:
+                    metric = f"湿度 {state['humidity']}%"
+                elif "locked" in state:
+                    metric = "已上锁" if state.get("locked") else "未上锁"
+                elif "smoke" in state:
+                    metric = "正常" if not state.get("smoke") else "报警"
+                elif "stream" in state:
+                    metric = "在线" if state.get("stream") else "无视频流"
+                else:
+                    metric = "—"
+                if not online:
+                    metric = "离线"
+                icon = {"light": "light", "switch": "switch", "cover": "cover", "lock": "lock", "camera": "camera", "sensor": "sensor"}.get(dtype, "sensor")
+                devices.append({
+                    "id": str(d.get("id") or ""), "i": icon,
+                    "on": bool(state.get("on") or state.get("locked") or state.get("stream")),
+                    "room": room, "name": str(d.get("name") or "设备")[:64],
+                    "online": online, "stateLabel": "在线" if online else "离线",
+                    "metric": metric[:32],
+                })
+            online_n = sum(1 for d in devices if d["online"])
+            self._json(200, {
+                "version": VERSION, "auth": True, "rooms": rooms, "devices": devices,
+                "stats": {
+                    "whole": f"{online_n}/{len(devices)} 在线" if devices else "PVnodata",
+                    "devices": str(len(devices)) if devices else "0",
+                    "security": str(self.store.setting_get("security_level", "PVnodata")),
+                    "events": str(len(self.store.events(8))) if devices else "0",
+                    "offline": str(sum(1 for d in devices if not d["online"])),
+                },
+                "events": self.store.events(8),
+            })
+            return
         if path == "/api/me":
             usr = self._user()
             if not usr:
@@ -1032,12 +1102,12 @@ class Handler(BaseHTTPRequestHandler):
             if not usr:
                 return
             devices = self.store.devices()
-            if usr["role"] != "admin":
-                # Non-admin readers must not receive camera URLs, miio tokens,
-                # or other state fields that can carry credentials.
+            if usr["role"] != "admin" or self.headers.get("Authorization", "").startswith("Bearer "):
+                # Non-admin readers and device tokens must not receive camera
+                # URLs, miio tokens, or other credential-bearing state fields.
                 devices = [{**d, "state": self._mcp_clean(d.get("state") or {})} for d in devices]
             adapters = self.manager.adapter_status() if self.manager else []
-            if usr["role"] != "admin":
+            if usr["role"] != "admin" or self.headers.get("Authorization", "").startswith("Bearer "):
                 adapters = []
             self._json(200, {"devices": devices, "adapters": adapters})
             return
