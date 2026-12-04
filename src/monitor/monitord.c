@@ -113,9 +113,25 @@ int main(int argc, char **argv) {
 
     /* ③ 摄像头 */
     if (camera_init(&cfg) != 0) {
-        LOG_ERROR_T("Monitor", "Main", "CameraFail",
-                    "camera init failed (source=%s) — exiting (monitor requires a camera)", cfg.camera_source);
-        return 1;
+        /* A headless/minimal install has no camera or lacks /dev/video0
+         * permission. Keep the monitor process alive and retry instead of
+         * exiting into a supervisor restart loop (and a defunct process). */
+        LOG_WARN_T("Monitor", "Main", "CameraUnavailable",
+                   "camera init failed (source=%s) — idle and retry every 30s", cfg.camera_source);
+        while (!g_stop) {
+            for (int i = 0; i < 30 && !g_stop; i++) sleep(1);
+            if (g_stop) break;
+            if (camera_init(&cfg) == 0) {
+                LOG_INFO_T("Monitor", "Main", "CameraReady", "camera became available");
+                break;
+            }
+            LOG_WARN_T("Monitor", "Main", "CameraRetry", "camera still unavailable");
+        }
+        if (g_stop) {
+            remove_pid_file();
+            LOG_INFO_T("Monitor", "Main", "Bye", "lingos_monitor exited cleanly");
+            return 0;
+        }
     }
 
     /* ③b 红外控制（真实 V4L2 控制面；驱动没有 IR 控制项 → 明确失败，不伪造） */

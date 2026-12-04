@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/stat.h>
 #include <signal.h>
 #include <errno.h>
 #include <time.h>
@@ -900,6 +901,9 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    if (chmod(SOCKET_PATH, 0600) != 0) {
+        LOG_WARN_T("Lingosd", "Main", "SocketMode", "cannot chmod %s to 0600: %s", SOCKET_PATH, strerror(errno));
+    }
     if (listen(server_fd, 5) < 0) {
         LOG_ERROR_T("Lingosd", "Main", "ListenFail", "listen failed: %s (errno=%d)", strerror(errno), errno);
         close(server_fd);

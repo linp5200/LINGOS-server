@@ -998,9 +998,15 @@ class Handler(BaseHTTPRequestHandler):
             ]})
             return
         if path == "/api/devices":
-            if not self._require():
+            usr = self._require()
+            if not usr:
                 return
-            self._json(200, {"devices": self.store.devices(),
+            devices = self.store.devices()
+            if usr["role"] != "admin":
+                # Non-admin readers must not receive camera URLs, miio tokens,
+                # or other state fields that can carry credentials.
+                devices = [{**d, "state": self._mcp_clean(d.get("state") or {})} for d in devices]
+            self._json(200, {"devices": devices,
                              "adapters": self.manager.adapter_status() if self.manager else []})
             return
         if path == "/api/adapters":
@@ -1034,9 +1040,12 @@ class Handler(BaseHTTPRequestHandler):
                "ready": bool(h.get("ready")), "detail": "模型凭据未配置" if not configured else ""})
             return
         if path == "/api/cameras":
-            if not self._require():
+            usr = self._require()
+            if not usr:
                 return
             cams = [d for d in self.store.devices() if d.get("type") == "camera"]
+            if usr["role"] != "admin":
+                cams = [{**d, "state": self._mcp_clean(d.get("state") or {})} for d in cams]
             self._json(200, {"cameras": cams})
             return
         if path == "/api/tokens":
@@ -1745,6 +1754,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "device": r})
             return
         if path == "/api/devices/discover":
+            usr = self._require("admin")
+            if not usr:
+                return
             r = self.manager.discover(str(body.get("protocol") or "")) if self.manager else []
             self._json(200, {"devices": r, "count": len(r)})
             return
