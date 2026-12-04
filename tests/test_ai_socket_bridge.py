@@ -53,40 +53,24 @@ class BridgeTest(unittest.TestCase):
                 if old is None: os.environ.pop("LINGOS_AUTH_SOCKET", None)
                 else: os.environ["LINGOS_AUTH_SOCKET"] = old
 
-    def test_nook_ask_and_stream(self):
+    def test_nook_ask_commands_are_denied(self):
         with tempfile.TemporaryDirectory() as td:
             path = str(Path(td) / "ai.sock")
             srv = bridge.start(FakeGateway(), path)
             self.assertIsNotNone(srv)
             try:
-                for cmd, stream in (("nook_ask", False), ("nook_ask_stream", True)):
+                for cmd in ("nook_ask", "nook_ask_stream"):
                     c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                     c.settimeout(5)
                     c.connect(path)
                     c.sendall((json.dumps({"cmd": cmd, "prompt": "hi", "session_id": "s"}) + "\n").encode())
-                    data = b""
-                    while True:
-                        chunk = c.recv(4096)
-                        if not chunk:
-                            break
-                        data += chunk
-                        if stream and b'"done"' in data:
-                            break
-                        if not stream and b"\n" in data:
-                            break
+                    data = c.recv(4096)
                     c.close()
-                    lines = [json.loads(x) for x in data.decode().splitlines() if x.strip()]
-                    self.assertTrue(lines)
-                    if stream:
-                        self.assertEqual(lines[0]["type"], "content")
-                        self.assertEqual(lines[0]["delta"], "ECHO:hi")
-                        self.assertEqual(lines[-1]["type"], "done")
-                    else:
-                        self.assertEqual(lines[0]["status"], "ok")
-                        self.assertEqual(lines[0]["content"], "ECHO:hi")
+                    line = json.loads(data.decode().strip())
+                    self.assertEqual(line.get("status"), "error")
+                    self.assertIn("disabled", str(line.get("content", "")))
             finally:
                 srv.close()
-
 
 if __name__ == "__main__":
     unittest.main()
