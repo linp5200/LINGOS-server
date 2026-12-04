@@ -101,7 +101,13 @@ def _handle(gateway, conn: socket.socket) -> None:
                 _reply(conn, {"status": "error",
                               "content": "auth approval requires an authenticated Web administrator"})
                 continue
-            if cmd not in ("nook_ask", "nook_ask_stream"):
+            if cmd in ("nook_ask", "nook_ask_stream"):
+                # The C HTTP/WS command planes are device-token territory; they
+                # must never reach the bash-capable DSH agent. Web chat uses the
+                # gateway directly and does not need this bridge.
+                _reply(conn, {"status": "error", "content": "nook_ask is disabled on the agent socket"})
+                continue
+            if cmd not in ("set_user_name", "system_info", "auth_pending", "auth_respond"):
                 _reply(conn, {"status": "error", "content": "unsupported cmd: " + cmd[:40]})
                 continue
             prompt = str(req.get("prompt") or "").strip()
