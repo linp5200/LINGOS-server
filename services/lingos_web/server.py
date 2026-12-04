@@ -1522,8 +1522,14 @@ class Handler(BaseHTTPRequestHandler):
                     os.fchmod(fd, 0o600)
                     with os.fdopen(fd, "w", encoding="utf-8") as f:
                         f.write("DEEPSEEK_API_KEY=" + key + "\n")
+                        f.flush()
+                        os.fsync(f.fileno())
+                    fd = -1
                     os.replace(tmp, path)
                 finally:
+                    if fd >= 0:
+                        try: os.close(fd)
+                        except OSError: pass
                     try:
                         if os.path.exists(tmp): os.unlink(tmp)
                     except OSError:
@@ -2857,7 +2863,7 @@ def load_ai_env(root: Path) -> None:
             key = key.strip()
             value = value.strip()
             if key == "DEEPSEEK_API_KEY" and re.fullmatch(r"[A-Za-z0-9._-]{8,256}", value):
-                os.environ.setdefault(key, value)
+                os.environ[key] = value
     except OSError:
         pass
 
