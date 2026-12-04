@@ -674,24 +674,23 @@ static enum MHD_Result request_handler(void *cls,
             return MHD_YES;
         }
 
-        /* 认证（先生 S9） */
+        /* /api/cmd forwards into the AI agent socket. Loopback is not a
+         * trust boundary (Android apps share 127.0.0.1), so require a valid
+         * token even locally; this replaces the legacy no-token path. */
         {
             const char *auth = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Authorization");
             int has_token = (auth && strncmp(auth, "Bearer ", 7) == 0);
-            if (access_needs_token(cip, has_token)) {
-                if (!has_token) {
-                    send_json_response(connection, MHD_HTTP_UNAUTHORIZED,
-                                       "{\"status\":\"error\",\"code\":\"unauthorized\","
-                                       "\"msg\":\"公网访问需要 Bearer token\"}");
-                    return MHD_YES;
-                }
-                /* 有 token → 必须有效 */
-                if (!connection_verify_token(auth + 7)) {
-                    send_json_response(connection, MHD_HTTP_UNAUTHORIZED,
-                                       "{\"status\":\"error\",\"code\":\"invalid_token\","
-                                       "\"msg\":\"token 无效或已过期\"}");
-                    return MHD_YES;
-                }
+            if (!has_token) {
+                send_json_response(connection, MHD_HTTP_UNAUTHORIZED,
+                                   "{\"status\":\"error\",\"code\":\"unauthorized\","
+                                   "\"msg\":\"Bearer token required\"}");
+                return MHD_YES;
+            }
+            if (!connection_verify_token(auth + 7)) {
+                send_json_response(connection, MHD_HTTP_UNAUTHORIZED,
+                                   "{\"status\":\"error\",\"code\":\"invalid_token\","
+                                   "\"msg\":\"token 无效或已过期\"}");
+                return MHD_YES;
             }
         }
 
