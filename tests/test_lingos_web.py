@@ -448,7 +448,7 @@ class WebTest(unittest.TestCase):
         row = self.store.conn.execute(
             "SELECT expires FROM api_tokens WHERE name='paired:ok' ORDER BY created DESC LIMIT 1").fetchone()
         self.assertIsNotNone(row["expires"])
-        self.assertLess(abs(float(row["expires"]) - (_t.time() + 30 * 24 * 3600)), 120)
+        self.assertLess(abs(float(row["expires"]) - (_t.time() + 24 * 3600)), 120)
         self.req("POST", "/api/login", {"username": "carol", "password": "carolpass123"})
         st, _ = self.req("GET", "/api/notify/settings")
         self.assertEqual(st, 403)
@@ -521,6 +521,9 @@ class WebTest(unittest.TestCase):
         self.assertEqual(st, 200)
         tok = json.loads(body)["token"]
         WebTest.cookie = ""
+        st, _ = self.req("POST", "/api/token/refresh", {}, extra_headers={"Authorization": "Bearer " + tok})
+        self.assertEqual(st, 403)  # device token cannot self-renew
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
         st, body = self.req("POST", "/api/token/refresh", {}, extra_headers={"Authorization": "Bearer " + tok})
         self.assertEqual(st, 200)
         self.assertNotEqual(json.loads(body)["token"], tok)

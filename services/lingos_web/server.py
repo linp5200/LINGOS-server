@@ -66,7 +66,7 @@ VERSION = _detect_version()
 OPTIONS_SCHEMA_PATH = Path(__file__).with_name("options_schema.json")
 COOKIE = "lingos_session"
 SESSION_TTL = 7 * 24 * 3600
-PAIR_TTL = 30 * 24 * 3600  # 已配对设备 token：30 天，可用 /api/token/refresh 续
+PAIR_TTL = 24 * 3600  # 已配对设备 token：24 小时；续期需要 admin/root key
 MAX_BODY = 8 * 1024 * 1024
 MAX_RESTORE = 64 * 1024 * 1024
 LEVELS = {
@@ -2111,6 +2111,12 @@ class Handler(BaseHTTPRequestHandler):
             usr = self.store.user_by_api_token(old) if old else None
             if not usr:
                 self._json(401, {"error": "bearer token required"})
+                return
+            # A paired device token must not be able to renew itself into a
+            # permanent admin credential. Require an admin session or root key.
+            admin_user = self.store.session_user(self._cookie())
+            if not self._root_ok() and not (admin_user and admin_user["role"] == "admin"):
+                self._json(403, {"error": "admin or root key required for token refresh"})
                 return
             new_tok = self.store.create_api_token(usr["id"], "refreshed:" + usr["username"], ttl=PAIR_TTL)
             if old:
