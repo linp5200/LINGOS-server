@@ -311,7 +311,7 @@ let helpReturn=null;
     gp.removeAttribute('aria-invalid');
     if(setupMode&&p!==gp2.value){err.textContent='两次输入的密码不一致';gp2.setAttribute('aria-invalid','true');gp2.focus();return}
     const pair=setupMode?document.getElementById('setupCode').value.trim():(lanMode?document.getElementById('loginPair').value.trim():'');
-    if(setupMode&&!pair){err.textContent='请输入首次配置码（见 /LINGOS/run/setup_code）';return}
+    if(setupMode&&!pair){err.textContent='请输入首次配置码（运行 cd /LINGOS && ./lingos-control.sh setup-code）';return}
     if(!setupMode&&lanMode&&!pair){err.textContent='局域网登录需要配对码（见 /LINGOS/run/pair_code）';return}
     gp2.removeAttribute('aria-invalid');busy=true;btn.disabled=true;btn.textContent=setupMode?'创建中…':'登录中…';
     try{

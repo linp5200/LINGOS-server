@@ -26,10 +26,28 @@ case "${1:-status}" in
     ss -ltn 2>/dev/null | grep -E ':(8080|8083|18080|2939)\b' || true
     [ "$running" -gt 0 ] || exit 1
     ;;
+  setup-code|setup)
+    if [ -f "$ROOT/run/setup_code" ]; then
+        cat "$ROOT/run/setup_code"
+    else
+        echo "没有待用的首次配置码（可能已完成初始化）" >&2
+        exit 1
+    fi
+    ;;
+  pair-code|pair)
+    if [ -f "$ROOT/run/pair_code" ]; then
+        cat "$ROOT/run/pair_code"
+    else
+        echo "没有待用的局域网配对码（可能未以 --lan 启动）" >&2
+        exit 1
+    fi
+    ;;
   urls|url)
     echo "新版 Web:   http://127.0.0.1:8083/"
     echo "旧版控制台: http://127.0.0.1:8083/legacy"
     echo "MCP 确认:   http://127.0.0.1:8083/mcp.html"
+    [ -f "$ROOT/run/setup_code" ] && echo "首次配置码: $ROOT/run/setup_code"
+    [ -f "$ROOT/run/tls.crt" ] && echo "LAN HTTPS:  https://127.0.0.1:8083/（自签证书）"
     ;;
-  *) echo "用法: $0 start|stop|restart|status|urls"; exit 2 ;;
+  *) echo "用法: $0 start|stop|restart|status|urls|setup-code|pair-code"; exit 2 ;;
 esac
