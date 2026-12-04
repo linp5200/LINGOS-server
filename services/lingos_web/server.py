@@ -65,7 +65,7 @@ def _detect_version() -> str:
 VERSION = _detect_version()
 OPTIONS_SCHEMA_PATH = Path(__file__).with_name("options_schema.json")
 COOKIE = "lingos_session"
-SESSION_TTL = 7 * 24 * 3600
+SESSION_TTL = 12 * 3600  # session cookie; --lan is plain HTTP unless behind TLS
 PAIR_TTL = 24 * 3600  # 已配对设备 token：24 小时；续期需要 admin/root key
 MAX_BODY = 8 * 1024 * 1024
 MAX_RESTORE = 64 * 1024 * 1024
@@ -644,7 +644,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         if cookie:
-            self.send_header("Set-Cookie", f"{COOKIE}={cookie}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; SameSite=Strict")
+            secure = (self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+                      or self.headers.get("X-LingOS-HTTPS", "") == "1")
+            self.send_header("Set-Cookie", f"{COOKIE}={cookie}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; SameSite=Strict" + ("; Secure" if secure else ""))
         self.end_headers()
         self.wfile.write(body)
 
@@ -1626,7 +1628,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/logout":
             self.store.drop_session(self._cookie())
             self.send_response(200)
-            self.send_header("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")
+            secure = (self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+                      or self.headers.get("X-LingOS-HTTPS", "") == "1")
+            self.send_header("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict" + ("; Secure" if secure else ""))
             self.send_header("Content-Length", "0")
             self.end_headers()
             return

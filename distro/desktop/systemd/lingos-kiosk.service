@@ -10,7 +10,7 @@ Restart=on-failure
 RestartSec=3
 Environment=XDG_SESSION_TYPE=wayland
 Environment=MOZ_ENABLE_WAYLAND=1
-Environment=LINGOS_UI_URL=http://127.0.0.1:8083/ui
+Environment=LINGOS_UI_URL=http://127.0.0.1:8083/
 
 [Install]
 WantedBy=graphical-session.target
