@@ -151,7 +151,7 @@ if [ -d "$ROOT/webdesk" ]; then
 fi
 if [ -d "$ROOT/services/lingos_web" ]; then
     mkdir -p "$DEST/share/lingos_web"
-    cp -a "$ROOT"/services/lingos_web/*.py "$DEST/share/lingos_web/" 2>/dev/null || true
+    cp -a "$ROOT"/services/lingos_web/*.py "$ROOT"/services/lingos_web/*.json "$DEST/share/lingos_web/" 2>/dev/null || true
     echo "==> LING OS Web server 已装入 share/lingos_web/"
 fi
 if [ -d "$ROOT/services/lingos_device" ]; then
@@ -223,7 +223,7 @@ if [ "$DIR" != "/LINGOS" ] && [ ! -d /LINGOS ]; then
 fi
 ROOT="${LINGOS_ROOT:-/LINGOS}"
 if [ -f "$ROOT/etc/lingos.env" ]; then set -a; . "$ROOT/etc/lingos.env"; set +a; fi
-if [ -f "$ROOT/etc/ai.env" ]; then set -a; . "$ROOT/etc/ai.env"; set +a; fi
+# ai.env is parsed by the Web server as KEY=VALUE, never sourced by a shell.
 if [ -f "$DIR/VERSION" ]; then
     export LINGOS_VERSION="$(cat "$DIR/VERSION")"
 elif [ -f "$DIR/version" ]; then
@@ -258,6 +258,9 @@ if [ -f "$DIR/share/lingos_web/server.py" ]; then
             --port "${LINGOS_WEB_PORT:-8083}" \
             > "$ROOT/log/web.log" 2>&1 &
         echo "[start.sh] new Web UI: http://127.0.0.1:${LINGOS_WEB_PORT:-8083}/"
+        if [ -f "$ROOT/run/setup_code" ]; then
+            echo "[start.sh] 首次配置码在 $ROOT/run/setup_code（0600，需本机读取）"
+        fi
     fi
 fi
 

@@ -219,7 +219,8 @@ static void send_exit_signal_to_supervisor(void) {
             }
             fclose(cf);
         }
-        if (strcmp(comm, "lingos_supervisor") != 0) {
+        /* comm is truncated to 15 chars; lingos_supervisor is 17. */
+        if (!(strlen(comm) == 15 && strncmp(comm, "lingos_supervisor", 15) == 0)) {
             LOG_DEBUG_T("Main", "Exit", "NotifySupervisor", "parent '%s' is not supervisor, skip",
                         comm[0] ? comm : "?");
             return;
@@ -591,8 +592,8 @@ static int aux_daemon_running(const char *name) {
                 if (l && comm[l - 1] == '\n') comm[l - 1] = '\0';
                 /* /proc/<pid>/comm is truncated to 15 chars; compare the
                  * available comm length, not the full executable name. */
-                size_t clen = strlen(comm);
-                if (clen > 0 && strncmp(comm, name, clen) == 0) found = 1;
+                size_t clen = strlen(comm), nlen = strlen(name);
+                if (clen > 0 && (clen == nlen || clen == 15) && strncmp(comm, name, clen) == 0) found = 1;
             }
             fclose(cf);
         }

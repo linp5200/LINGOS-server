@@ -60,6 +60,34 @@ class ManagerWriteTest(unittest.TestCase):
         self.assertEqual(calls[0][2], {"entity_id": "light.kitchen"})
         self.assertIn("last_cmd", res["state"])
 
+
+    def test_virtual_lock_toggle_sets_locked(self):
+        store = FakeStore({"id": "k1", "type": "lock", "protocol": "virtual", "state": {"locked": True}})
+        mgr = mod.DeviceManager(store)
+        res = mgr.command("k1", "unlock", {})
+        self.assertTrue(res["ok"])
+        self.assertFalse(store.dev["state"]["locked"])
+        self.assertFalse(res["state"]["locked"])
+
+    def test_ha_lock_maps_unlock_and_merges_state(self):
+        calls = []
+        class Store(FakeStore):
+            def setting_get(self, key, default=""):
+                return {"ha_url": "http://ha.invalid", "ha_token": "t"}.get(key, default)
+        store = Store({"id": "ha.lock", "type": "lock", "protocol": "ha",
+                       "state": {"entity_id": "lock.front", "battery": 88}})
+        adapter = mod.HomeAssistantAdapter(store)
+        def fake_req(path, method="GET", body=None):
+            calls.append((path, method, body)); return {"ok": True}
+        adapter._req = fake_req
+        mgr = mod.DeviceManager(store); mgr.adapters["ha"] = adapter
+        res = mgr.command("ha.lock", "unlock", {})
+        self.assertTrue(res["ok"])
+        self.assertEqual(calls[0][0], "/api/services/lock/unlock")
+        self.assertFalse(store.dev["state"]["locked"])
+        self.assertEqual(store.dev["state"]["battery"], 88)
+        self.assertFalse(res["state"]["locked"])
+
     def test_mqtt_adapter_publishes_json(self):
         calls = []
         import sys, types

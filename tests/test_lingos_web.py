@@ -25,6 +25,7 @@ class WebTest(unittest.TestCase):
         server.Handler.web_dir = HERE / "webdesk"
         server.Handler.lan = False
         server.Handler.pair_code = ""
+        server.Handler.setup_code = "12345678"
         os.environ["LINGOS_BACKEND_HTTP"] = "http://127.0.0.1:1"  # 测试里不让命令代理等 20s
         cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         cls.port = cls.httpd.server_address[1]
@@ -59,10 +60,15 @@ class WebTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(json.loads(body)["ok"])
 
+    def test_01b_setup_requires_code(self):
+        st, body = self.req("POST", "/api/setup", {"username": "admin", "password": "testpass123"})
+        self.assertEqual(st, 403)
+        self.assertEqual(json.loads(body).get("code"), "setup_code_required")
+
     def test_02_setup_and_unauth(self):
         st, body = self.req("POST", "/api/setup", {"username": "admin", "password": "testpass123",
                                                    "display_name": "测试家", "language": "zh",
-                                                   "privacy_level": "L2"})
+                                                   "privacy_level": "L2", "pair": "12345678"})
         self.assertEqual(st, 200)
         WebTest.root_key = json.loads(body).get("root_key", "")
         self.assertEqual(self.store.setting_get("display_name", ""), "测试家")

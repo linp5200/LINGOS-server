@@ -121,7 +121,7 @@ class HomeAssistantAdapter(BaseAdapter):
             return {"ok": False, "error": "HA 设备缺少 entity_id"}
         domain = eid.split(".", 1)[0]
         if domain == "lock":
-            service = "unlock" if cmd == "unlock" else "lock"
+            service = "unlock" if cmd in ("unlock", "off") else "lock"
         elif domain == "light":
             service = "turn_on" if cmd in ("on", "toggle") else "turn_off"
         elif domain == "cover":
@@ -130,7 +130,12 @@ class HomeAssistantAdapter(BaseAdapter):
             service = "turn_on" if cmd in ("on", "toggle") else "turn_off"
         try:
             self._req(f"/api/services/{domain}/{service}", "POST", {"entity_id": eid})
-            return {"ok": True, "state": {"entity_id": eid, "last_cmd": cmd}}
+            state = {"entity_id": eid, "last_cmd": cmd}
+            if domain == "lock":
+                state["locked"] = service != "unlock"
+            elif domain == "light":
+                state["on"] = service == "turn_on"
+            return {"ok": True, "state": state}
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
@@ -268,8 +273,13 @@ class DeviceManager:
         res = adapter.command(dev, cmd, args or {})
         if res.get("ok"):
             supplied = isinstance(res.get("state"), dict)
-            state = res.get("state") if supplied else old_state
+            state = dict(old_state)
+            if supplied:
+                state.update(res.get("state") or {})
             self.store.update_device_state(dev_id, state)
+            # Return the merged state so the UI never applies a partial
+            # adapter payload (HA often returns only entity_id/last_cmd).
+            res["state"] = state
             res["changed"] = (state != old_state) if supplied else None
             # Audit only argument names + a digest, never raw values (they may
             # contain camera/device credentials).

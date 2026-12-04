@@ -619,22 +619,6 @@ static int handle_health(struct MHD_Connection *connection) {
     return MHD_YES;
 }
 
-static int handle_nook_ask(struct MHD_Connection *connection, const char *prompt) {
-    if (!prompt || !*prompt) {
-        send_json_response(connection, MHD_HTTP_BAD_REQUEST, "{\"error\":\"missing prompt\"}");
-        return MHD_YES;
-    }
-    char response[4096];
-    int ret = nook_ask_ollama(prompt, NULL, response, sizeof(response), 30);
-    if (ret == 0) {
-        char json[8192];
-        snprintf(json, sizeof(json), "{\"status\":\"ok\",\"response\":\"%s\"}", response);
-        send_json_response(connection, MHD_HTTP_OK, json);
-    } else {
-        send_json_response(connection, MHD_HTTP_INTERNAL_SERVER_ERROR, "{\"error\":\"AI service unavailable\"}");
-    }
-    return MHD_YES;
-}
 
 static enum MHD_Result request_handler(void *cls,
                                        struct MHD_Connection *connection,

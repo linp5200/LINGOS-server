@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=/LINGOS
 Environment=LINGOS_BUNDLED=1
-ExecStart=/bin/bash -lc "/LINGOS/lingos.sh start && exec tail -n +1 -F /LINGOS/log/lingos.log"
+ExecStart=/LINGOS/start.sh
 Restart=on-failure
 RestartSec=5
 

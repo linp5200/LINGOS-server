@@ -630,6 +630,8 @@ class Handler(BaseHTTPRequestHandler):
     mcp_pending: dict = {}
     lan: bool = False
     pair_code: str = ""
+    setup_code: str = ""
+    setup_fails: dict = {}
     chat_sock: str = ""
     manager: DeviceManager | None = None
     pair_fails: dict = {}
@@ -974,7 +976,8 @@ class Handler(BaseHTTPRequestHandler):
                 },
                 "events": events,
             }
-            injection = "<script>window.__LINGOS_LIVE__ = " + json.dumps(payload, ensure_ascii=False) + ";</script>"
+            live_json = json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+            injection = "<script>window.__LINGOS_LIVE__ = " + live_json + ";</script>"
             html = html.replace("</head>", injection + "</head>")
             raw = html.encode("utf-8")
             self.send_response(200)
@@ -1379,25 +1382,37 @@ class Handler(BaseHTTPRequestHandler):
             if not usr:
                 return
             key = str(body.get("api_key") or "").strip()
-            if not key or len(key) > 256:
-                self._json(400, {"error": "api_key required"})
+            # The value is sourced by start.sh; restrict it to a shell-safe
+            # token so it can never become a command substitution.
+            if not re.fullmatch(r"[A-Za-z0-9._-]{8,256}", key):
+                self._json(400, {"error": "api_key must match [A-Za-z0-9._-]{8,256}"})
                 return
             gw = getattr(self, "dsh_gateway", None)
             if gw is None or not hasattr(gw, "set_api_key"):
                 self._json(503, {"error": "DSH gateway unavailable"})
                 return
-            if not gw.set_api_key(key):
-                self._json(400, {"error": "api_key invalid"})
-                return
-            # Persist for the next Web start without logging the value.
+            # Atomic 0600 persistence; report failure instead of pretending.
             try:
-                from pathlib import Path as _P
-                path = _P(str(self.store.root)) / "etc" / "ai.env"
+                import tempfile as _tf
+                path = Path(str(self.store.root)) / "etc" / "ai.env"
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("DEEPSEEK_API_KEY=" + key + "\n", encoding="utf-8")
-                path.chmod(0o600)
-            except Exception:
-                pass
+                fd, tmp = _tf.mkstemp(prefix=".ai.env.", dir=str(path.parent))
+                try:
+                    os.fchmod(fd, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as f:
+                        f.write("DEEPSEEK_API_KEY=" + key + "\n")
+                    os.replace(tmp, path)
+                finally:
+                    try:
+                        if os.path.exists(tmp): os.unlink(tmp)
+                    except OSError:
+                        pass
+            except Exception as exc:
+                self._json(500, {"error": "failed to persist model credentials", "detail": str(exc)[:160]})
+                return
+            if not gw.set_api_key(key):
+                self._json(500, {"error": "failed to activate model credentials"})
+                return
             self.store.event("ai", "model credentials configured")
             self._json(200, {"ok": True, "model_configured": True})
             return
@@ -1529,11 +1544,23 @@ class Handler(BaseHTTPRequestHandler):
             if self.store.user_count() > 0:
                 self._json(409, {"error": "already initialized"})
                 return
-            # 首次引导：本机 loopback 允许直接创建管理员（无账号可保护）；
-            # 局域网/已初始化都必须配过码。
-            if not (self._local() and self.store.user_count() == 0) and not self._pair_ok(body):
-                self._json(403, {"error": "pair code required"})
+            # Setup is a pre-auth admin creation. Require the one-time code
+            # written 0600 under <root>/run, even on loopback (Android shares
+            # loopback with other apps).
+            supplied = str(body.get("pair") or self.headers.get("X-Lingos-Setup", "") or "")
+            expected = str(getattr(self, "setup_code", "") or "")
+            ip = self.client_address[0] if self.client_address else "?"
+            now_ts = time.time()
+            fails = [t for t in Handler.setup_fails.get(ip, []) if now_ts - t < 60]
+            if len(fails) >= 5:
+                self._json(429, {"error": "too many setup attempts"})
                 return
+            if not expected or not supplied or not secrets.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")):
+                fails.append(now_ts)
+                Handler.setup_fails[ip] = fails[-10:]
+                self._json(403, {"error": "setup code required", "code": "setup_code_required"})
+                return
+            Handler.setup_fails.pop(ip, None)
             username = str(body.get("username") or "admin").strip()
             pw = str(body.get("password") or "")
             if not username or len(username) > 64 or not check_password(pw):
@@ -1555,6 +1582,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.store.event("security", f"level={privacy}")
             token = self.store.new_session(uid, self.client_address[0])
             self.store.event("user", f"created admin {username}")
+            try:
+                (Path(str(self.store.root)) / "run" / "setup_code").unlink()
+            except OSError:
+                pass
+            Handler.setup_code = ""
             self._json(200, {"ok": True, "username": username, "root_key": root_key}, cookie=token)
             return
         if path == "/api/login":
@@ -2669,6 +2701,28 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+def load_ai_env(root: Path) -> None:
+    """Load only the model key from ai.env without shell evaluation.
+
+    Older releases sourced this file; a malicious value could therefore run a
+    command at next start.  Parse a strict KEY=VALUE line and ignore anything
+    else, so an upgraded host cannot execute a legacy payload.
+    """
+    path = root / "etc" / "ai.env"
+    try:
+        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip()
+            if key == "DEEPSEEK_API_KEY" and re.fullmatch(r"[A-Za-z0-9._-]{8,256}", value):
+                os.environ.setdefault(key, value)
+    except OSError:
+        pass
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.environ.get("LINGOS_ROOT", "/LINGOS"))
@@ -2685,6 +2739,27 @@ def main() -> int:
         return 2
     store = Store(root)
     Handler.store = store
+    load_ai_env(root)
+    if store.user_count() == 0:
+        code = "".join(secrets.choice("0123456789") for _ in range(8))
+        Handler.setup_code = code
+        try:
+            run = root / "run"
+            run.mkdir(parents=True, exist_ok=True)
+            p = run / "setup_code"
+            fd, tmp = tempfile.mkstemp(prefix=".setup_code.", dir=str(run))
+            try:
+                os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(code + "\n")
+                os.replace(tmp, p)
+            finally:
+                try:
+                    if os.path.exists(tmp): os.unlink(tmp)
+                except OSError:
+                    pass
+        except Exception as exc:
+            print("setup code file failed:", exc, file=sys.stderr)
     Handler.c_bridge = CBridge(root)
     Handler.dsh_gateway = DshGateway(root) if DshGateway is not None else None
     Handler.mcp_token = os.environ.get("LINGOS_MCP_TOKEN", "").strip()

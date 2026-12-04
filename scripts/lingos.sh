@@ -165,24 +165,27 @@ case "$CMD" in
                                      || echo "  ⚠ registry.sock 未出现（AI 将退回内置技能表）"
     sleep 1
 
-    # 2) 兜底：若 C 端未能拉起 ai_server，则由本脚本以「干净环境 + 系统 python3」拉起
-    if ! _pids ai_server.py >/dev/null; then
-        PY="$(_pick_python)"
-        echo "  ai_server 未运行 → 用 $PY 拉起"
-        # 【0.4.4】LINGOS_NO_PARENT_MONITOR=1 —— 本脚本启动完就退出，
-        #   不设此变量 ai_server 会在 5 秒后误判"父进程已死"而自杀
-        #   （先生 2026-09-12 实测：Parent process terminated, exiting）
-        env -u LD_LIBRARY_PATH LINGOS_NO_PARENT_MONITOR=1 \
-            nohup "$PY" -u "$ROOT/bin/ai_server.py" > "$LOG/ai_server.log" 2>&1 &
-        echo "  ai_server 已启动 (pid $!)"
+    # 2) DSH-only：只有显式 legacy 回滚才启动旧 AI；绝不静默拉起。
+    if [ "${LINGOS_AI_ENGINE:-dsh}" = "legacy" ]; then
+        if [ ! -f "$ROOT/bin/ai_server.py" ]; then
+            echo "  ⚠ 选择了 legacy，但 $ROOT/bin/ai_server.py 不存在"
+        elif ! _pids ai_server.py >/dev/null; then
+            PY="$(_pick_python)"
+            echo "  legacy AI 回滚 → 用 $PY 拉起"
+            env -u LD_LIBRARY_PATH LINGOS_NO_PARENT_MONITOR=1 \
+                nohup "$PY" -u "$ROOT/bin/ai_server.py" > "$LOG/ai_server.log" 2>&1 &
+            echo "  ai_server 已启动 (pid $!)"
+        else
+            echo "  ai_server 已由主程序拉起"
+        fi
     else
-        echo "  ai_server 已由主程序拉起"
+        echo "  AI 引擎：DSH（不启动 legacy ai_server）"
     fi
     echo ""
     echo "  等待服务就绪（最多 15s）..."
     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-        if (echo >/dev/tcp/127.0.0.1/8080) 2>/dev/null; then
-            echo "  ✓ HTTP 8080 已就绪"; break
+        if (echo >/dev/tcp/127.0.0.1/8083) 2>/dev/null; then
+            echo "  ✓ HTTP 8083 已就绪"; break
         fi
         sleep 1
     done
@@ -249,8 +252,8 @@ case "$CMD" in
          else
              tail -n "$n" "$LOG/$M.log" 2>/dev/null || echo "无日志（用法: bash lingos.sh log [行数] [lingos|ai_server|supervisor|api]）"
          fi ;;
-  ai)    PY="$(_pick_python)"; env -u LD_LIBRARY_PATH "$PY" "$ROOT/bin/ai_server.py" ;;
-  ui)    echo "Web UI: http://localhost:8080/ui  (局域网: http://<本机IP>:8080/ui)" ;;
+  ai)    echo "DSH-only；legacy 回滚请设置 LINGOS_AI_ENGINE=legacy 后手动执行 $ROOT/bin/ai_server.py" ;;
+  ui)    echo "Web UI: http://localhost:8083/  (旧的 C UI: /ui；局域网需 --lan)" ;;
 
   fg|foreground)
     # 【0.7.0-hf】前台运行（先生工作流：实时日志 + shell 交互；Ctrl-C 优雅退出）

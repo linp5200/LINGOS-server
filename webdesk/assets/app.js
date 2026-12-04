@@ -427,7 +427,12 @@
       : '这个家里的 Web 服务在本机，数据不出门。';
     $('#authSubmit').textContent = setup ? '创建并进入' : '进入';
     $('#authSub').textContent = (S.health && S.health.version ? 'LING OS ' + S.health.version : '本机安全入口') + (setup ? ' · 初始化' : '');
-    $('#pairField').hidden = !!(S.health && S.health.lan === false);
+    var needPair = setup || !(S.health && S.health.lan === false);
+    $('#pairField').hidden = !needPair;
+    var pairLabel = document.querySelector('#pairField span');
+    if (pairLabel) pairLabel.textContent = setup ? '首次配置码' : '配对码';
+    var pairInput = $('#authPair');
+    if (pairInput) pairInput.placeholder = setup ? '8 位，见 /LINGOS/run/setup_code' : '局域网登录需 6 位配对码';
     var adv = $('#setupAdvanced');
     if (adv) { adv.hidden = !setup; adv.open = false; }  // 高级配置只在首次初始化出现
     $('#authError').textContent = '';
