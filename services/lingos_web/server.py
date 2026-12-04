@@ -25,6 +25,8 @@ import signal
 import smtplib
 import socket
 import sqlite3
+import ssl
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -632,6 +634,7 @@ class Handler(BaseHTTPRequestHandler):
     pair_code: str = ""
     setup_code: str = ""
     setup_fails: dict = {}
+    tls: bool = False
     chat_sock: str = ""
     manager: DeviceManager | None = None
     pair_fails: dict = {}
@@ -644,7 +647,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         if cookie:
-            secure = (self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+            secure = bool(getattr(self, "tls", False)) or (self.headers.get("X-Forwarded-Proto", "").lower() == "https"
                       or self.headers.get("X-LingOS-HTTPS", "") == "1")
             self.send_header("Set-Cookie", f"{COOKIE}={cookie}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; SameSite=Strict" + ("; Secure" if secure else ""))
         self.end_headers()
@@ -1630,7 +1633,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/logout":
             self.store.drop_session(self._cookie())
             self.send_response(200)
-            secure = (self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+            secure = bool(getattr(self, "tls", False)) or (self.headers.get("X-Forwarded-Proto", "").lower() == "https"
                       or self.headers.get("X-LingOS-HTTPS", "") == "1")
             self.send_header("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict" + ("; Secure" if secure else ""))
             self.send_header("Content-Length", "0")
@@ -2772,12 +2775,45 @@ def normalize_c_ai_config(root: Path) -> None:
         pass
 
 
+def ensure_lan_tls(root: Path) -> tuple[Path, Path] | None:
+    """LAN should not run plain HTTP. Reuse/generate a self-signed cert.
+
+    Users who deliberately front the service with a TLS reverse proxy can
+    point LINGOS_WEB_TLS_CERT/KEY at that certificate.  An explicit
+    LINGOS_WEB_ALLOW_INSECURE_LAN=1 keeps the old plain-HTTP escape hatch.
+    """
+    cert = Path(os.environ.get("LINGOS_WEB_TLS_CERT", str(root / "run" / "tls.crt")))
+    key = Path(os.environ.get("LINGOS_WEB_TLS_KEY", str(root / "run" / "tls.key")))
+    if cert.is_file() and key.is_file():
+        return cert, key
+    if os.environ.get("LINGOS_WEB_ALLOW_INSECURE_LAN") == "1":
+        return None
+    if not shutil.which("openssl"):
+        return None
+    try:
+        cert.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-keyout", str(key), "-out", str(cert), "-days", "825",
+            "-subj", "/CN=LING-OS",
+            "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        os.chmod(key, 0o600)
+        os.chmod(cert, 0o644)
+        return cert, key
+    except Exception as exc:
+        log("LAN TLS generation failed:", exc)
+        return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.environ.get("LINGOS_ROOT", "/LINGOS"))
     ap.add_argument("--web", default="")
     ap.add_argument("--port", type=int, default=8083)
     ap.add_argument("--lan", action="store_true")
+    ap.add_argument("--tls-cert", default=os.environ.get("LINGOS_WEB_TLS_CERT", ""))
+    ap.add_argument("--tls-key", default=os.environ.get("LINGOS_WEB_TLS_KEY", ""))
     args = ap.parse_args()
     root = Path(args.root).resolve()
     web = Path(args.web).resolve() if args.web else (Path(__file__).resolve().parents[2] / "webdesk")
@@ -2854,8 +2890,28 @@ def main() -> int:
         except OSError as exc:
             log("pair code file failed:", exc)
     host = "0.0.0.0" if args.lan else "127.0.0.1"
+    tls_paths = None
+    if args.lan:
+        if args.tls_cert and args.tls_key:
+            tls_paths = (Path(args.tls_cert), Path(args.tls_key))
+        else:
+            tls_paths = ensure_lan_tls(root)
+        if tls_paths is None and os.environ.get("LINGOS_WEB_ALLOW_INSECURE_LAN") != "1":
+            log("FATAL: --lan needs TLS. Set LINGOS_WEB_TLS_CERT/KEY or LINGOS_WEB_ALLOW_INSECURE_LAN=1 explicitly.")
+            return 2
+        if tls_paths is None:
+            log("WARNING: LAN is plain HTTP because LINGOS_WEB_ALLOW_INSECURE_LAN=1")
+    Handler.tls = bool(tls_paths)
     httpd = ThreadingHTTPServer((host, args.port), Handler)
     httpd.daemon_threads = True
+    if tls_paths:
+        try:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(str(tls_paths[0]), str(tls_paths[1]))
+            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+        except Exception as exc:
+            log("FATAL: cannot load TLS certificate:", exc)
+            return 2
 
     def _term(_signum, _frame):
         raise KeyboardInterrupt
@@ -2864,7 +2920,8 @@ def main() -> int:
         signal.signal(signal.SIGTERM, _term)
     except Exception:
         pass
-    log(f"LING OS {VERSION} Web Desktop on http://{host}:{args.port} (root={root}, web={web})")
+    scheme = "https" if Handler.tls else "http"
+    log(f"LING OS {VERSION} Web Desktop on {scheme}://{host}:{args.port} (root={root}, web={web})")
     if args.lan and Handler.pair_code:
         log("LAN mode: pair code file =", str(root / "run" / "pair_code"))
         log("Use it for the first setup/login from another device.")
