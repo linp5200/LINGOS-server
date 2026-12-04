@@ -38,9 +38,15 @@ class LingosApi:
         # than silently scanning an HTTP port that now resets connections.
         cert = os.environ.get("LINGOS_WEB_TLS_CERT", "/LINGOS/run/tls.crt")
         explicit = bool((os.environ.get("LINGOS_WEB_URL") or "").strip())
-        if cert and not explicit and os.path.isfile(cert) and self.base.startswith("http://127.0.0.1:8083"):
-            self.base = "https://" + self.base[len("http://"):]
+        needs_tls = (cert and os.path.isfile(cert) and
+                     (self.base.startswith("https://") or
+                      (not explicit and self.base.startswith("http://127.0.0.1:8083"))))
+        if needs_tls:
+            if self.base.startswith("http://127.0.0.1:8083"):
+                self.base = "https://" + self.base[len("http://"):]
             ctx = ssl.create_default_context(cafile=cert)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
             self.opener = build_opener(ProxyHandler({}), _NoRedirect(), HTTPSHandler(context=ctx))
         else:
             self.opener = build_opener(ProxyHandler({}), _NoRedirect())
