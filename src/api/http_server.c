@@ -816,6 +816,7 @@ static enum MHD_Result request_handler(void *cls,
     if (strcmp(url, "/") == 0 || strcmp(url, "/console") == 0 || strcmp(url, "/ui") == 0) {
         return handle_ui_page(connection);
     } else if (strcmp(url, "/system/health") == 0) {
+        if (control_http_authorize(connection) != 0) return MHD_YES;
         return handle_health(connection);
     } else if (strcmp(url, "/api/control") == 0) {
         /* 【第 4 期】GET /api/control?url=<Control URL>[&id=..]
@@ -835,14 +836,11 @@ static enum MHD_Result request_handler(void *cls,
         if (control_http_authorize(connection) != 0) return MHD_YES;
         return api_route_skills(connection, "list", method, NULL);
     } else if (strcmp(url, "/nook/ask") == 0) {
-        /* 【0.7.0 S18】补限流 */
-        if (!access_rate_allow(http_client_ip(connection))) {
-            send_json_response(connection, MHD_HTTP_TOO_MANY_REQUESTS,
-                               "{\"status\":\"error\",\"code\":\"rate_limited\"}");
-            return MHD_YES;
-        }
-        const char *prompt = MHD_lookup_connection_value(connection, MHD_GET_ARGUMENT_KIND, "prompt");
-        return handle_nook_ask(connection, prompt);
+        /* Legacy AI endpoint removed with the DSH-only migration.  It used to
+         * be an unauthenticated path into the agent; never expose it again. */
+        send_json_response(connection, 410,
+                           "{\"status\":\"error\",\"code\":\"legacy_ai_removed\"}");
+        return MHD_YES;
     } else {
         send_json_response(connection, MHD_HTTP_NOT_FOUND, "{\"error\":\"endpoint not found\"}");
         return MHD_YES;
