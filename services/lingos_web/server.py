@@ -1008,11 +1008,13 @@ class Handler(BaseHTTPRequestHandler):
                 # Non-admin readers must not receive camera URLs, miio tokens,
                 # or other state fields that can carry credentials.
                 devices = [{**d, "state": self._mcp_clean(d.get("state") or {})} for d in devices]
-            self._json(200, {"devices": devices,
-                             "adapters": self.manager.adapter_status() if self.manager else []})
+            adapters = self.manager.adapter_status() if self.manager else []
+            if usr["role"] != "admin":
+                adapters = []
+            self._json(200, {"devices": devices, "adapters": adapters})
             return
         if path == "/api/adapters":
-            if not self._require():
+            if not self._require("admin"):
                 return
             self._json(200, {"adapters": self.manager.adapter_status() if self.manager else []})
             return
