@@ -952,7 +952,7 @@ class Handler(BaseHTTPRequestHandler):
                     metric = "—"
                 if not online:
                     metric = "离线"
-                icon = {"light": "light", "lock": "lock", "camera": "camera", "sensor": "sensor"}.get(dtype, "sensor")
+                icon = {"light": "light", "switch": "switch", "cover": "cover", "lock": "lock", "camera": "camera", "sensor": "sensor"}.get(dtype, "sensor")
                 devices.append({
                     "id": str(d.get("id") or ""),
                     "i": icon, "on": bool(state.get("on") or state.get("locked") or state.get("stream")),
