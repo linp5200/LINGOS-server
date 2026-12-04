@@ -830,6 +830,12 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return False
 
+    def _deny_limited_token(self) -> bool:
+        if self._limited_device_token():
+            self._json(403, {"error": "device/app token cannot use admin settings", "code": "scope_denied"})
+            return True
+        return False
+
     def _require(self, role: str | None = None):
         u = self._user()
         if not u:
@@ -1047,6 +1053,8 @@ class Handler(BaseHTTPRequestHandler):
             if usr["role"] != "admin":
                 self._json(403, {"error": "admin required"})
                 return
+            if self._deny_limited_token():
+                return
             self._json(200, {"users": self.store.users()})
             return
         if path == "/api/ai/providers":
@@ -1147,6 +1155,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if usr["role"] != "admin":
                 self._json(403, {"error": "admin required"})
+                return
+            if self._deny_limited_token():
                 return
             keys = ("ha_url", "ha_token", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "mqtt_prefix", "miio_devices",
                     "notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_from",
@@ -1720,6 +1730,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/token":
             if usr["role"] != "admin":
                 self._json(403, {"error": "admin required"})
+                return
+            if self._deny_limited_token():
                 return
             raw = self.store.create_api_token(usr["id"], str(body.get("name") or "app"), ttl=PAIR_TTL)
             self.store.event("auth", "issued API token")

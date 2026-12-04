@@ -422,6 +422,8 @@ class WebTest(unittest.TestCase):
         st, _ = self.req("POST", "/api/chat", {"text": "hi"},
                          extra_headers={"Authorization": "Bearer " + raw})
         self.assertEqual(st, 403)  # device/app token cannot open the AI agent
+        st, _ = self.req("GET", "/api/settings", extra_headers={"Authorization": "Bearer " + raw})
+        self.assertEqual(st, 403)  # nor read HA/SMTP credentials
         self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
 
     def test_13_options_guards(self):
