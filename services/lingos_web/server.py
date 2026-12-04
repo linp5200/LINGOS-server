@@ -1397,6 +1397,12 @@ class Handler(BaseHTTPRequestHandler):
             usr = self._require("admin")
             if not usr:
                 return
+            # Replacing model credentials is a second-factor action: a
+            # stolen admin session alone must not silently redirect AI traffic.
+            supplied_pw = str(body.get("password") or "")
+            if not self._root_ok() and not (supplied_pw and self.store.verify_user(usr["username"], supplied_pw)):
+                self._json(403, {"error": "password or root key required", "code": "reauth_required"})
+                return
             key = str(body.get("api_key") or "").strip()
             # The value is sourced by start.sh; restrict it to a shell-safe
             # token so it can never become a command substitution.
