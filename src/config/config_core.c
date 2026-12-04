@@ -44,9 +44,9 @@ static void get_config_path(char *buf, size_t size, const char *filename) {
 void config_core_set_defaults(wizard_config_t *cfg) {
     if (!cfg) return;
     memset(cfg, 0, sizeof(wizard_config_t));
-    strcpy(cfg->language, "en");
+    strcpy(cfg->language, "zh");
     strcpy(cfg->system_mode, "app");
-    strcpy(cfg->ai_backend, "ollama");
+    strcpy(cfg->ai_backend, "deepseek");
     strcpy(cfg->model, "deepseek-v4-pro");
     strcpy(cfg->base_url, "https://api.deepseek.com");
     strcpy(cfg->startup_option, "shell");
