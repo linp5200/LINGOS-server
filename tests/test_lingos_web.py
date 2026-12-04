@@ -375,6 +375,28 @@ class WebTest(unittest.TestCase):
         self.assertTrue(self.store.acl_check(bob, "/secret/file", "read"))
         self.assertFalse(self.store.acl_check(bob, "/secret/file", "write"))
 
+    def test_11b_non_admin_device_redaction(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        st, body = self.req("POST", "/api/cameras", {
+            "name": "front", "protocol": "rtsp",
+            "url": "rtsp://user:secret@camera.local/stream",
+        })
+        self.assertEqual(st, 200)
+        cam_id = json.loads(body).get("id")
+        self.assertTrue(cam_id)
+        if self.store.verify_user("viewer", "viewerpass123") is None:
+            self.store.create_user("viewer", "viewerpass123", "user")
+        self.req("POST", "/api/login", {"username": "viewer", "password": "viewerpass123"})
+        st, body = self.req("GET", "/api/devices")
+        self.assertEqual(st, 200)
+        cam = next(d for d in json.loads(body)["devices"] if d["id"] == cam_id)
+        self.assertNotIn("secret", json.dumps(cam))
+        self.assertNotIn("user@", json.dumps(cam))
+        st, body = self.req("GET", "/api/cameras")
+        self.assertEqual(st, 200)
+        self.assertNotIn("secret", json.dumps(json.loads(body)["cameras"]))
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+
     def test_13_options_guards(self):
         """内核设置：admin、固定项、危险项二次确认、未知键、布尔类型。"""
         self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
