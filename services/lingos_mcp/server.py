@@ -8,11 +8,12 @@ No writes are implemented in this phase.
 from __future__ import annotations
 
 import json
+import ssl
 import os
 import sys
 import urllib.error
 import urllib.request
-from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, HTTPSHandler, build_opener
 from typing import Any
 
 SERVER_NAME = "lingos-tools"
@@ -32,7 +33,17 @@ class LingosApi:
         self.token = os.environ.get("LINGOS_MCP_TOKEN", "").strip()
         self.client = os.environ.get("LINGOS_MCP_CLIENT", "lingos-tools")[:64]
         self.timeout = 8.0
-        self.opener = build_opener(ProxyHandler({}), _NoRedirect())
+        # LINGOS_WEB_LAN=1 wraps 8083 in self-signed TLS.  A local MCP client
+        # should follow the same scheme and trust the generated cert rather
+        # than silently scanning an HTTP port that now resets connections.
+        cert = os.environ.get("LINGOS_WEB_TLS_CERT", "/LINGOS/run/tls.crt")
+        if cert and os.path.isfile(cert):
+            if self.base.startswith("http://127.0.0.1:"):
+                self.base = "https://" + self.base[len("http://"):]
+            ctx = ssl.create_default_context(cafile=cert)
+            self.opener = build_opener(ProxyHandler({}), _NoRedirect(), HTTPSHandler(context=ctx))
+        else:
+            self.opener = build_opener(ProxyHandler({}), _NoRedirect())
 
     def _request(self, path: str, method: str = "GET", body: dict | None = None) -> dict:
         if not self.token:
