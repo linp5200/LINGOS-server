@@ -2868,7 +2868,7 @@ def load_ai_env(root: Path) -> None:
         pass
 
 
-def normalize_c_ai_config(root: Path) -> None:
+def normalize_c_ai_config(root: Path, language: str = "") -> None:
     """Keep the C status in step with the DSH-only product after upgrades.
 
     Older installs persist backend=ollama in ai_config.json.  DSH owns model
@@ -2880,9 +2880,17 @@ def normalize_c_ai_config(root: Path) -> None:
     path = root / "system" / "config" / "ai_config.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or data.get("backend") != "ollama":
+        if not isinstance(data, dict):
             return
-        data["backend"] = "deepseek"
+        changed = False
+        if data.get("backend") == "ollama":
+            data["backend"] = "deepseek"
+            changed = True
+        if language in ("zh", "en") and data.get("language") != language:
+            data["language"] = language
+            changed = True
+        if not changed:
+            return
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         os.chmod(tmp, 0o600)
@@ -2941,7 +2949,7 @@ def main() -> int:
     store = Store(root)
     Handler.store = store
     load_ai_env(root)
-    normalize_c_ai_config(root)
+    normalize_c_ai_config(root, str(store.setting_get("language", "")))
     if store.user_count() == 0:
         code = "".join(secrets.choice("0123456789") for _ in range(8))
         Handler.setup_code = code
