@@ -69,10 +69,19 @@ class DshGateway:
         # "already exists"; a fresh per-runtime id keeps multi-turn context
         # without accumulating dsh:admin:r<timestamp> sessions.
         self.session_id = self._new_session_id()
+        self._requested_sessions: Dict[str, str] = {}
 
     @staticmethod
     def _new_session_id() -> str:
         return "lingos-" + uuid.uuid4().hex[:16]
+
+    def _session_for(self, requested: str) -> str:
+        with self._lock:
+            sid = self._requested_sessions.get(requested)
+            if not sid:
+                sid = self._new_session_id()
+                self._requested_sessions[requested] = sid
+            return sid
 
     # ---------- lifecycle ----------
     def _load_sdk(self):
@@ -123,6 +132,7 @@ class DshGateway:
                 )
                 self._harness.start()
                 self.session_id = self._new_session_id()
+                self._requested_sessions.clear()
                 self._started_at = time.time()
                 self._generation += 1
                 self._last_error = ""
@@ -181,7 +191,9 @@ class DshGateway:
         if not text:
             return {"ok": False, "code": "BAD_REQUEST", "message": "empty text"}
         requested = str(session_id or "default")[:160]
-        session_id = self.session_id if requested.startswith("dsh:") else requested
+        # Keep one DSH context per LING OS user instead of one shared admin
+        # context; otherwise two admins leak history and contend on one lock.
+        session_id = self._session_for(requested) if requested.startswith("dsh:") else requested
         lock = self._session_locks.setdefault(session_id, threading.Lock())
         if not lock.acquire(timeout=0.2):
             return {"ok": False, "code": "DSH_BUSY", "message": "session busy", "retryable": True}
@@ -211,7 +223,7 @@ class DshGateway:
             if (result.finish_reason != "completed"
                     and "already exists" in str(getattr(result, "final_response", "") or "")):
                 session_id = self._new_session_id()
-                self.session_id = session_id
+                self._requested_sessions[requested] = session_id
                 result = self._harness.run(text, session_id=session_id)
             reason = result.finish_reason
             if reason != "completed":

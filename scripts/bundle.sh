@@ -252,10 +252,12 @@ if [ -f "$DIR/share/lingos_web/server.py" ]; then
     WEBPY="${LINGOS_WEB_PYTHON:-$(command -v python3 2>/dev/null || true)}"
     if [ -n "$WEBPY" ]; then
         mkdir -p "$ROOT/log"
+        WEB_LAN_ARG=""
+        if [ "${LINGOS_WEB_LAN:-0}" = "1" ]; then WEB_LAN_ARG="--lan"; fi
         nohup env PYTHONPATH="$DIR/share:$DIR/share/lingos_web${PYTHONPATH:+:$PYTHONPATH}" \
             "$WEBPY" "$DIR/share/lingos_web/server.py" \
             --root "$ROOT" --web "$DIR/share/webdesk" \
-            --port "${LINGOS_WEB_PORT:-8083}" \
+            --port "${LINGOS_WEB_PORT:-8083}" $WEB_LAN_ARG \
             > "$ROOT/log/web.log" 2>&1 &
         echo "[start.sh] new Web UI: http://127.0.0.1:${LINGOS_WEB_PORT:-8083}/"
         if [ -f "$ROOT/run/setup_code" ]; then
