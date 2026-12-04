@@ -901,7 +901,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {
                 "ok": True, "version": VERSION, "platform": sys.platform,
                 "lan": self.lan, "setup": self.store.user_count() == 0,
-                "ai": (lambda h: {"engine": "dsh", "enabled": h.get("enabled"), "ready": h.get("ready")})(
+                "ai": (lambda h: {"engine": "dsh", "enabled": h.get("enabled"), "ready": h.get("ready"),
+                                   "model_configured": h.get("model_configured", False)})(
                     self.dsh_gateway.health() if getattr(self, "dsh_gateway", None) else {}),
                 "time": iso(),
             })
@@ -960,6 +961,7 @@ class Handler(BaseHTTPRequestHandler):
             events = self.store.events(8) if signed_in else []
             online_n = sum(1 for d in devices if d["online"])
             payload = {
+                "version": VERSION,
                 "rooms": rooms,
                 "devices": devices,
                 "stats": {
@@ -1018,13 +1020,14 @@ class Handler(BaseHTTPRequestHandler):
             if usr["role"] != "admin":
                 self._json(403, {"error": "admin required"})
                 return
-            r = self._ai_call("provider_list")
-            if r.get("status") != "ok":
-                self._json(502, {"error": "AI 引擎未连接", "detail": r.get("msg") or r})
-                return
-            data = r.get("data") or {}
-            self._json(200, {"providers": [self._mask_provider(x) for x in (data.get("providers") or [])],
-                             "active": data.get("active") or ""})
+            h = self.dsh_gateway.health() if getattr(self, "dsh_gateway", None) else {}
+            configured = bool(h.get("model_configured"))
+            self._json(200, {"providers": [{
+                "id": "deepseek-official", "name": "DeepSeek",
+                "configured": configured,
+                "model": getattr(self.dsh_gateway, "model", "deepseek-v4-flash") if getattr(self, "dsh_gateway", None) else "",
+            }], "active": "deepseek-official" if configured else "",
+               "ready": bool(h.get("ready")), "detail": "模型凭据未配置" if not configured else ""})
             return
         if path == "/api/cameras":
             if not self._require():
@@ -1369,6 +1372,33 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.store.event("auth", f"{usr['username']} {action} {rid[:60]}")
             self._json(200 if out.get("status") == "ok" else 502, {"ok": out.get("status") == "ok", "decision": action, "auth": out})
+            return
+        if path == "/api/ai/key":
+            usr = self._require("admin")
+            if not usr:
+                return
+            key = str(body.get("api_key") or "").strip()
+            if not key or len(key) > 256:
+                self._json(400, {"error": "api_key required"})
+                return
+            gw = getattr(self, "dsh_gateway", None)
+            if gw is None or not hasattr(gw, "set_api_key"):
+                self._json(503, {"error": "DSH gateway unavailable"})
+                return
+            if not gw.set_api_key(key):
+                self._json(400, {"error": "api_key invalid"})
+                return
+            # Persist for the next Web start without logging the value.
+            try:
+                from pathlib import Path as _P
+                path = _P(str(self.store.root)) / "etc" / "ai.env"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("DEEPSEEK_API_KEY=" + key + "\n", encoding="utf-8")
+                path.chmod(0o600)
+            except Exception:
+                pass
+            self.store.event("ai", "model credentials configured")
+            self._json(200, {"ok": True, "model_configured": True})
             return
         if path == "/api/mcp/token":
             usr = self._require("admin")
@@ -2642,7 +2672,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.environ.get("LINGOS_ROOT", "/LINGOS"))
     ap.add_argument("--web", default="")
-    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--port", type=int, default=8083)
     ap.add_argument("--lan", action="store_true")
     args = ap.parse_args()
     root = Path(args.root).resolve()

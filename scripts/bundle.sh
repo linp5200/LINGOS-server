@@ -159,10 +159,6 @@ if [ -d "$ROOT/services/lingos_device" ]; then
     cp -a "$ROOT"/services/lingos_device/*.py "$DEST/share/lingos_device/" 2>/dev/null || true
     echo "==> Device manager 已装入 share/lingos_device/"
 fi
-if [ -f "$ROOT/legacy/ai_server.py" ]; then
-    mkdir -p "$DEST/python/server"
-    cp -a "$ROOT/legacy/ai_server.py" "$DEST/python/server/" 2>/dev/null || true
-fi
 if [ -d "$ROOT/deploy/dsh" ]; then
     mkdir -p "$DEST/dsh"
     cp -a "$ROOT/deploy/dsh/." "$DEST/dsh/" 2>/dev/null || true
@@ -213,14 +209,8 @@ fi
 #         无需污染环境；仅在 rpath 缺失的兜底场景才显式给出（且不导出给子进程）。
 # ============================================================
 export LINGOS_BUNDLED=1
-# If no packaged DSH runtime exists, the bundled legacy AI is the working path.
-if [ -z "${LINGOS_AI_ENGINE:-}" ]; then
-    if [ -x "$(command -v dsh 2>/dev/null || true)" ] || [ -x /LINGOS/bin/dsh ]; then
-        export LINGOS_AI_ENGINE=dsh
-    else
-        export LINGOS_AI_ENGINE=legacy
-    fi
-fi
+# DSH-only: never start the archived legacy AI as a silent fallback.
+export LINGOS_AI_ENGINE="${LINGOS_AI_ENGINE:-dsh}"
 # C core still uses /LINGOS for daemon/config paths. Do not silently run a
 # half-installed bundle from the extraction directory.
 if [ "$DIR" != "/LINGOS" ] && [ ! -d /LINGOS ]; then
@@ -233,6 +223,7 @@ if [ "$DIR" != "/LINGOS" ] && [ ! -d /LINGOS ]; then
 fi
 ROOT="${LINGOS_ROOT:-/LINGOS}"
 if [ -f "$ROOT/etc/lingos.env" ]; then set -a; . "$ROOT/etc/lingos.env"; set +a; fi
+if [ -f "$ROOT/etc/ai.env" ]; then set -a; . "$ROOT/etc/ai.env"; set +a; fi
 if [ -f "$DIR/VERSION" ]; then
     export LINGOS_VERSION="$(cat "$DIR/VERSION")"
 elif [ -f "$DIR/version" ]; then
@@ -256,7 +247,7 @@ if [ "$NEED_LDPATH" = 1 ]; then
     echo "[start.sh] 使用包内动态库: $LIB"
 fi
 
-# New Web UI/DSH facade on 8081 (C API keeps 2939/18080; 8080 is legacy lingosd UI).
+# New Web UI/DSH facade on 8083 (C API keeps 2939/18080; 8080 is legacy lingosd UI).
 if [ -f "$DIR/share/lingos_web/server.py" ]; then
     WEBPY="${LINGOS_WEB_PYTHON:-$(command -v python3 2>/dev/null || true)}"
     if [ -n "$WEBPY" ]; then
@@ -264,9 +255,9 @@ if [ -f "$DIR/share/lingos_web/server.py" ]; then
         nohup env PYTHONPATH="$DIR/share:$DIR/share/lingos_web${PYTHONPATH:+:$PYTHONPATH}" \
             "$WEBPY" "$DIR/share/lingos_web/server.py" \
             --root "$ROOT" --web "$DIR/share/webdesk" \
-            --port "${LINGOS_WEB_PORT:-8081}" \
+            --port "${LINGOS_WEB_PORT:-8083}" \
             > "$ROOT/log/web.log" 2>&1 &
-        echo "[start.sh] new Web UI: http://127.0.0.1:${LINGOS_WEB_PORT:-8081}/"
+        echo "[start.sh] new Web UI: http://127.0.0.1:${LINGOS_WEB_PORT:-8083}/"
     fi
 fi
 
@@ -351,7 +342,7 @@ fi
 echo "=========================================="
 echo "✅ 安装完成: $TARGET"
 echo "   启动: cd '$TARGET' && ./start.sh"
-echo "   Web UI: http://<host>:8081/  （旧版控制台 /legacy）"
+echo "   Web UI: http://<host>:8083/  （旧版控制台 /legacy）"
 echo "   依赖自检: ./check_deps.sh --install"
 echo "=========================================="
 EOF
@@ -400,7 +391,7 @@ LING OS sysbin 包（系统二进制 + Python 脚本 + Web UI + 部署脚本）
 一键部署：bash install.sh /LINGOS      （或 bash deploy_*.sh）
 日常启停：bash lingos.sh start|stop|restart|status|log
 依赖自检：bash check_deps.sh --install
-Web UI：  http://<host>:8081/  （旧版 /legacy）
+Web UI：  http://<host>:8083/  （旧版 /legacy）
 EOF
 ( cd "$OUT" && tar czf "$SYS_PKG.tar.gz" "$SYS_PKG" && rm -rf "$SYS_PKG" )
 echo "✅ sysbin 包: $OUT/$SYS_PKG.tar.gz"

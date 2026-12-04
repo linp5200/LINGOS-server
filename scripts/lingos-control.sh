@@ -23,13 +23,13 @@ case "${1:-status}" in
     running="$({ pgrep -f "^${ROOT}/(bin|share/lingos_web)/" 2>/dev/null || true; pgrep -f "^${ROOT}/state/.*python.*${ROOT}/share/lingos_web/server.py" 2>/dev/null || true; } | wc -l)"
     echo "进程数: $running"
     [ -f "$ROOT/VERSION" ] && echo "版本: $(cat "$ROOT/VERSION")"
-    ss -ltn 2>/dev/null | grep -E ':(8080|8081|18080|2939)\b' || true
+    ss -ltn 2>/dev/null | grep -E ':(8080|8083|18080|2939)\b' || true
     [ "$running" -gt 0 ] || exit 1
     ;;
   urls|url)
-    echo "新版 Web:   http://127.0.0.1:8081/"
-    echo "旧版控制台: http://127.0.0.1:8081/legacy"
-    echo "MCP 确认:   http://127.0.0.1:8081/mcp.html"
+    echo "新版 Web:   http://127.0.0.1:8083/"
+    echo "旧版控制台: http://127.0.0.1:8083/legacy"
+    echo "MCP 确认:   http://127.0.0.1:8083/mcp.html"
     ;;
   *) echo "用法: $0 start|stop|restart|status|urls"; exit 2 ;;
 esac

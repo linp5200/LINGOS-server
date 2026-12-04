@@ -28,7 +28,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 class LingosApi:
     def __init__(self) -> None:
-        self.base = (os.environ.get("LINGOS_WEB_URL") or "http://127.0.0.1:8080").rstrip("/")
+        self.base = (os.environ.get("LINGOS_WEB_URL") or "http://127.0.0.1:8083").rstrip("/")
         self.token = os.environ.get("LINGOS_MCP_TOKEN", "").strip()
         self.client = os.environ.get("LINGOS_MCP_CLIENT", "lingos-tools")[:64]
         self.timeout = 8.0

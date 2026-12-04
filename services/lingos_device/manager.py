@@ -40,23 +40,31 @@ class VirtualAdapter(BaseAdapter):
 
     def command(self, dev: dict, cmd: str, args: dict) -> dict:
         state = dict(dev.get("state") or {})
-        if dev["type"] == "light":
+        if dev["type"] in ("light", "switch"):
             if cmd in ("on", "off"):
                 state["on"] = cmd == "on"
             elif cmd == "toggle":
                 state["on"] = not bool(state.get("on"))
-            elif cmd == "brightness":
+            elif cmd == "brightness" and dev["type"] == "light":
                 try:
                     state["brightness"] = max(0, min(100, int(args.get("value", 80))))
                 except (TypeError, ValueError):
                     return {"ok": False, "error": "bad brightness"}
+            else:
+                return {"ok": False, "error": "unsupported command for " + dev["type"]}
         elif dev["type"] == "lock":
-            if cmd in ("lock", "unlock"):
-                state["locked"] = cmd == "lock"
+            if cmd in ("lock", "on"):
+                state["locked"] = True
+            elif cmd in ("unlock", "off"):
+                state["locked"] = False
+            elif cmd == "toggle":
+                state["locked"] = not bool(state.get("locked"))
+            else:
+                return {"ok": False, "error": "unsupported command for lock"}
         elif dev["type"] == "sensor":
             state.update(args or {})
         else:
-            state["last_cmd"] = cmd
+            return {"ok": False, "error": "unsupported device type"}
         return {"ok": True, "state": state}
 
 

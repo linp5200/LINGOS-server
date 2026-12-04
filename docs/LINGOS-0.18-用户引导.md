@@ -18,13 +18,13 @@ cd /LINGOS && ./start.sh
 ## 第一次看到什么
 
 1. 终端显示 LING OS 启动日志。
-2. Web UI：`http://<本机IP>:8081/`（新版；旧版 `:8081/legacy`）
+2. Web UI：`http://<本机IP>:8083/`（新版；旧版 `:8083/legacy`）
 3. 首次登录按页面提示创建管理员。
 4. AI 引擎默认 DSH；如果 DSH 未配置，页面会显示 `ai.ready=false`，不会伪造 AI 回答。
 
 ## 新功能入口
 
-- **MCP 设备确认**：`http://<本机IP>:8081/mcp.html`  
+- **MCP 设备确认**：`http://<本机IP>:8083/mcp.html`  
   AI 只能发起设备写请求，必须管理员在这里确认。
 - **AI 对话**：Web 的「管家」页；回复同时带 `display` 与 `speech`，可朗读。
 - **预览页**：`/preview`，接真实设备数据。
@@ -82,9 +82,9 @@ cd /LINGOS
 前端地址：
 
 ```text
-新版 Web:  http://<本机IP>:8081/
-旧版控制台: http://<本机IP>:8081/legacy
-MCP 确认:  http://<本机IP>:8081/mcp.html
+新版 Web:  http://<本机IP>:8083/
+旧版控制台: http://<本机IP>:8083/legacy
+MCP 确认:  http://<本机IP>:8083/mcp.html
 ```
 
 如果直接 `./start.sh`，会前台运行并显示日志；关闭用 `Ctrl-C`。

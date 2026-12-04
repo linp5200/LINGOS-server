@@ -151,11 +151,13 @@ class DshGateway:
             except Exception:
                 stale = True
         state = "stale" if stale else ("connected" if self._harness is not None else ("disabled" if not self.enabled else "idle"))
+        model_configured = bool(os.environ.get("DEEPSEEK_API_KEY", "").strip())
         return {
             "state": state,
             "enabled": self.enabled,
             "configured": configured,
-            "ready": bool(self.enabled and configured and self._harness is not None and not stale),
+            "model_configured": model_configured,
+            "ready": bool(self.enabled and configured and model_configured and self._harness is not None and not stale),
             "profile": self.profile,
             "started_at": self._started_at,
             "last_error": self._last_error,
@@ -237,6 +239,17 @@ class DshGateway:
                 except Exception:
                     pass
                 self._harness = None
+
+    def set_api_key(self, key: str) -> bool:
+        key = str(key or "").strip()
+        if not key or len(key) > 256:
+            return False
+        os.environ["DEEPSEEK_API_KEY"] = key
+        self.close()
+        with self._lock:
+            self._fail_until = 0.0
+            self._last_error = ""
+        return True
 
     def close(self) -> None:
         with self._lock:

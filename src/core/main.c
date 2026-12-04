@@ -589,7 +589,9 @@ static int aux_daemon_running(const char *name) {
             if (fgets(comm, sizeof(comm), cf)) {
                 size_t l = strlen(comm);
                 if (l && comm[l - 1] == '\n') comm[l - 1] = '\0';
-                if (strcmp(comm, name) == 0) found = 1;
+                /* /proc/<pid>/comm is truncated to 15 chars; compare prefix. */
+                size_t nlen = strlen(name);
+                if (nlen > 0 && strncmp(comm, name, nlen) == 0) found = 1;
             }
             fclose(cf);
         }

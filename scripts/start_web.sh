@@ -9,4 +9,4 @@ for cand in "$ROOT/state/dsh/venv/bin/python" "$REPO/state/dsh/venv/bin/python";
 done
 [ -n "$PY" ] || PY="$(command -v python3 || echo python3)"
 exec "$PY" "$REPO/services/lingos_web/server.py" \
-  --root "${LINGOS_DATA:-$ROOT}" --web "$REPO/webdesk" --port "${LINGOS_PORT:-8080}" "$@"
+  --root "${LINGOS_DATA:-$ROOT}" --web "$REPO/webdesk" --port "${LINGOS_PORT:-8083}" "$@"

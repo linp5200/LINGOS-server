@@ -1322,7 +1322,7 @@
           '<label class="field" style="margin-top:10px"><span>设备名</span><input id="setDisplayName" value="' + esc((S.settings && S.settings.display_name) || '') + '" placeholder="例如：客厅那台"></label>' +
           '<label class="field"><span>语言</span><select id="setLanguage"><option value="">不设置</option><option value="zh"' + ((S.settings && S.settings.language) === 'zh' ? ' selected' : '') + '>中文</option><option value="en"' + ((S.settings && S.settings.language) === 'en' ? ' selected' : '') + '>English</option></select></label></section>' +
         '<section class="panel-block"><h2>后台</h2><p>默认同源。换地址后整个前端都走这个后台。</p>' +
-          '<label class="field" style="margin-top:12px"><span>地址（留空 = 同源）</span><input id="setApi" value="' + esc(apiBase) + '" placeholder="http://127.0.0.1:8080"></label>' +
+          '<label class="field" style="margin-top:12px"><span>地址（留空 = 同源）</span><input id="setApi" value="' + esc(apiBase) + '" placeholder="http://127.0.0.1:8083"></label>' +
           '<button class="btn btn--primary" data-act="save-api">保存并重连</button>' +
           '<div class="kv-row" style="margin-top:12px"><span>当前</span><b>' + esc(apiBase || location.origin) + '</b></div>' +
           '<div class="kv-row"><span>健康</span><b>' + (S.health ? 'ok · ' + esc(S.health.version) : '—') + '</b></div>' +
