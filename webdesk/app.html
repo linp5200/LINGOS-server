@@ -227,8 +227,8 @@ document.getElementById('addForm').addEventListener('submit',async e=>{
 });
 document.getElementById('rootCopy').onclick=async()=>{try{await navigator.clipboard.writeText(document.getElementById('rootKeyText').textContent);document.getElementById('rootCopy').textContent='已复制'}catch{document.getElementById('rootCopy').textContent='请手动复制'}};
 document.getElementById('rootDone').onclick=()=>location.reload();
-document.getElementById('logoutBtn').onclick=async()=>{await fetch('/api/logout',{method:'POST',credentials:'same-origin'}).catch(()=>{});location.reload()};
-document.addEventListener('click',async e=>{if(e.target.closest('#settingsLogout')){await fetch('/api/logout',{method:'POST',credentials:'same-origin'}).catch(()=>{});location.reload()}});
+document.getElementById('logoutBtn').onclick=async()=>{await fetch('/api/logout',{method:'POST',credentials:'same-origin'}).catch(()=>{});try{localStorage.removeItem('lo-rootkey');localStorage.removeItem('lo-ai')}catch{}location.reload()};
+document.addEventListener('click',async e=>{if(e.target.closest('#settingsLogout')){await fetch('/api/logout',{method:'POST',credentials:'same-origin'}).catch(()=>{});try{localStorage.removeItem('lo-rootkey');localStorage.removeItem('lo-ai')}catch{}location.reload()}});
 document.addEventListener('click',e=>{
 const more=e.target.closest('[data-more]');if(more){openDrawer('更多',`<div class="rows"><button class="btn" data-nav="files">文件</button><button class="btn" data-nav="system">系统</button><button class="btn" data-nav="settings">设置</button></div>`);return}const n=e.target.closest('[data-nav]');if(n){if(drawer.classList.contains('show'))closeDrawer();show(n.dataset.nav);return}
 const m=e.target.closest('[data-modal]');if(m){openAdd();return}
@@ -298,7 +298,7 @@ let helpReturn=null;
     if(setupMode&&p!==gp2.value){err.textContent='两次输入的密码不一致';gp2.setAttribute('aria-invalid','true');gp2.focus();return}
     const pair=setupMode?document.getElementById('setupCode').value.trim():(lanMode?document.getElementById('loginPair').value.trim():'');
     if(setupMode&&!pair){err.textContent='请输入首次配置码（见 /LINGOS/run/setup_code）';return}
-    if(!setupMode&&lanMode&&!pair){err.textContent='局域网登录需要配对码（见启动日志）';return}
+    if(!setupMode&&lanMode&&!pair){err.textContent='局域网登录需要配对码（见 /LINGOS/run/pair_code）';return}
     gp2.removeAttribute('aria-invalid');busy=true;btn.disabled=true;btn.textContent=setupMode?'创建中…':'登录中…';
     try{
       const url=setupMode?'/api/setup':'/api/login';

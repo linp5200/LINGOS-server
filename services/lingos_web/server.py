@@ -1128,7 +1128,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"settings": {k: self.store.setting_get(k, "") for k in keys}})
             return
         if path == "/api/events":
-            if not self._require():
+            if not self._require("admin"):
                 return
             self._json(200, {"events": self.store.events()})
             return
@@ -1261,7 +1261,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "request_id": rid, "has_pending": bool(rid), "raw": out})
             return
         if path == "/api/security":
-            if not self._require():
+            if not self._require("admin"):
                 return
             self._json(200, self._security_state())
             return
@@ -1687,7 +1687,7 @@ class Handler(BaseHTTPRequestHandler):
             if usr["role"] != "admin":
                 self._json(403, {"error": "admin required"})
                 return
-            raw = self.store.create_api_token(usr["id"], str(body.get("name") or "app"))
+            raw = self.store.create_api_token(usr["id"], str(body.get("name") or "app"), ttl=PAIR_TTL)
             self.store.event("auth", "issued API token")
             self._json(200, {"ok": True, "token": raw, "user": usr["username"]})
             return
@@ -2806,6 +2806,23 @@ def main() -> int:
     Handler.web_dir = web
     Handler.lan = args.lan
     Handler.pair_code = "".join(secrets.choice("0123456789") for _ in range(6)) if args.lan else ""
+    if Handler.pair_code:
+        try:
+            run = root / "run"
+            run.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".pair_code.", dir=str(run))
+            try:
+                os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(Handler.pair_code + "\n")
+                os.replace(tmp, run / "pair_code")
+            finally:
+                try:
+                    if os.path.exists(tmp): os.unlink(tmp)
+                except OSError:
+                    pass
+        except OSError as exc:
+            log("pair code file failed:", exc)
     host = "0.0.0.0" if args.lan else "127.0.0.1"
     httpd = ThreadingHTTPServer((host, args.port), Handler)
     httpd.daemon_threads = True
@@ -2819,7 +2836,7 @@ def main() -> int:
         pass
     log(f"LING OS {VERSION} Web Desktop on http://{host}:{args.port} (root={root}, web={web})")
     if args.lan and Handler.pair_code:
-        log("LAN mode: pair code =", Handler.pair_code)
+        log("LAN mode: pair code file =", str(root / "run" / "pair_code"))
         log("Use it for the first setup/login from another device.")
     try:
         httpd.serve_forever()
