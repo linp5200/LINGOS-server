@@ -962,6 +962,7 @@ class Handler(BaseHTTPRequestHandler):
             online_n = sum(1 for d in devices if d["online"])
             payload = {
                 "version": VERSION,
+                "auth": bool(signed_in),
                 "rooms": rooms,
                 "devices": devices,
                 "stats": {
