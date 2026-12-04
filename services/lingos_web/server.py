@@ -2532,12 +2532,14 @@ class Handler(BaseHTTPRequestHandler):
         }
 
     def _dsh_chat(self, gw, text: str, session_id: str) -> dict:
-        """Retry once with a fresh session when the DSH store already has the
-        old session id (e.g. Web restarted while a session file survived)."""
-        out = gw.chat(text, session_id=session_id)
-        if not out.get("ok") and "already exists" in str(out.get("message") or "").lower():
-            out = gw.chat(text, session_id=session_id + ":r" + str(int(time.time())))
-        return out
+        """Keep one stable LING OS persona and let DshGateway own the DSH
+        session identity; never create dsh:admin:r<timestamp> churn here."""
+        prompt = (
+            "你是 LING OS 的家庭管家，服务这个家的管理员。"
+            "回答要简洁、可执行，不要自称 OpenAI 或其他公司的助手。"
+            "用户消息：\n" + str(text or "")
+        )
+        return gw.chat(prompt, session_id=session_id)
 
     def _speech_text(self, text: str) -> dict:
         raw = str(text or "")

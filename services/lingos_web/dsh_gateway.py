@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import uuid
 import threading
 import time
 from pathlib import Path
@@ -63,6 +64,15 @@ class DshGateway:
         self._generation = 0
         self._active_sessions = set()
         self._timed_out_sessions = set()
+        # One stable session per runtime generation. Reusing a persisted
+        # session id with the SDK's create-if-absent prompt method raises
+        # "already exists"; a fresh per-runtime id keeps multi-turn context
+        # without accumulating dsh:admin:r<timestamp> sessions.
+        self.session_id = self._new_session_id()
+
+    @staticmethod
+    def _new_session_id() -> str:
+        return "lingos-" + uuid.uuid4().hex[:16]
 
     # ---------- lifecycle ----------
     def _load_sdk(self):
@@ -112,6 +122,7 @@ class DshGateway:
                     request_timeout_seconds=self.timeout,
                 )
                 self._harness.start()
+                self.session_id = self._new_session_id()
                 self._started_at = time.time()
                 self._generation += 1
                 self._last_error = ""
@@ -169,7 +180,8 @@ class DshGateway:
         text = str(text or "").strip()
         if not text:
             return {"ok": False, "code": "BAD_REQUEST", "message": "empty text"}
-        session_id = str(session_id or "default")[:160]
+        requested = str(session_id or "default")[:160]
+        session_id = self.session_id if requested.startswith("dsh:") else requested
         lock = self._session_locks.setdefault(session_id, threading.Lock())
         if not lock.acquire(timeout=0.2):
             return {"ok": False, "code": "DSH_BUSY", "message": "session busy", "retryable": True}
@@ -193,6 +205,14 @@ class DshGateway:
                 self._timed_out_sessions.discard(session_id)
             if timed_out:
                 return {"ok": False, "code": "DSH_TIMEOUT", "message": "turn budget exceeded", "retryable": True}
+            # A recovered/restarted runtime can race a persisted id; switch to
+            # one fresh id and retry the same user turn instead of exposing
+            # dsh:admin:r<timestamp> to the caller.
+            if (result.finish_reason != "completed"
+                    and "already exists" in str(getattr(result, "final_response", "") or "")):
+                session_id = self._new_session_id()
+                self.session_id = session_id
+                result = self._harness.run(text, session_id=session_id)
             reason = result.finish_reason
             if reason != "completed":
                 err = _last_error_event(result.events)
