@@ -179,7 +179,8 @@ function settingsPage(){
     plugins:legacy('插件','插件安装、启停和清单在高级控制台。'),
     about:`<div class="card"><div class="set-row"><div><div class="label">版本</div><div class="hint">LING OS</div></div><span class="value">${esc(LIVE&&LIVE.version||'—')}</span></div><div class="set-row"><div><div class="label">高级控制台</div><div class="hint">完整功能</div></div><a class="btn sm" href="/legacy">打开</a></div></div>`
   }[setSec];
-  return `<div class="page-head"><div><h1>设置</h1><p>只放日常需要改的东西；完整配置在高级控制台。</p></div></div><div class="settings-grid"><nav class="settings-nav" aria-label="设置分区">${SET.map(([id,l])=>`<button data-set="${id}" class="${id===setSec?'is-on':''}" aria-current="${id===setSec?'true':'false'}">${l}</button>`).join('')}</nav><div class="settings-body">${b}</div></div>`;
+  const secName=(SET.find(function(x){return x[0]===setSec;})||['','设置'])[1];
+  return `<div class="page-head"><div><h1>${secName}</h1><p>只放日常需要改的东西；完整配置在高级控制台。</p></div></div><div class="settings-grid"><nav class="settings-nav" aria-label="设置分区">${SET.map(([id,l])=>`<button data-set="${id}" class="${id===setSec?'is-on':''}" aria-current="${id===setSec?'true':'false'}">${l}</button>`).join('')}</nav><div class="settings-body">${b}</div></div>`;
 }
 let loadSeq=0, firstLoad=!window.__LINGOS_LIVE__;
 function skeleton(){return `<div class="skeleton" role="status" aria-live="polite" aria-label="加载中"><div class="sk-line" style="width:42%"></div><div class="sk-line" style="width:68%"></div><div class="sk-card"></div><div class="sk-card"></div><div class="sk-card"></div><div class="sk-line" style="width:52%"></div><div class="sk-line" style="width:74%"></div></div>`}
@@ -260,7 +261,7 @@ if(LIVE){const _w=document.querySelector('.weather');if(_w)_w.remove();const _n=
   function setMode(mode){
     setBgInert(true);
     setupMode=mode==='setup';gate.hidden=false;form.style.display='block';retry.style.display='none';alt.textContent='';err.textContent='';
-    confirmWrap.style.display=setupMode?'block':'none';document.getElementById('setupCodeWrap').style.display=setupMode?'block':'none';document.getElementById('loginPairWrap').style.display=(!setupMode&&lanMode)?'block':'none';gp2.required=setupMode;gp.autocomplete=setupMode?'new-password':'current-password';
+    confirmWrap.style.display=setupMode?'block':'none';document.getElementById('setupCodeWrap').style.display=setupMode?'block':'none';document.getElementById('loginPairWrap').style.display=(!setupMode&&lanMode)?'block':'none';gp2.required=setupMode;setTimeout(function(){try{gu.focus()}catch(e){}},40);gp.autocomplete=setupMode?'new-password':'current-password';
     title.textContent=setupMode?'首次使用':'登录 LING OS';step.textContent=setupMode?'第 1 步 / 2':'安全登录';
     sub.textContent=setupMode?'先创建管理员。之后这台设备就归你了。':'登录后管理设备、查看事件、使用 AI 管家。';
     hint.textContent=setupMode?'密码至少 8 位；请再输一次确认。':'输入管理员密码。';
