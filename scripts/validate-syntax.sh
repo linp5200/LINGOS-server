@@ -96,6 +96,11 @@ if [ -f tests/test_ha_endpoint.py ]; then
 else
     note "无 HA 本地端点"
 fi
+if [ -f tests/test_ha_mock.py ]; then
+    python3 tests/test_ha_mock.py 2>/tmp/syntax.err || { bad "HA mock 单测"; cat /tmp/syntax.err; }
+else
+    note "无 HA mock 单测"
+fi
 if [ -f tests/test_lingos_device_manager.py ]; then
     python3 tests/test_lingos_device_manager.py 2>/tmp/syntax.err || { bad "device manager 写语义"; cat /tmp/syntax.err; }
 else
