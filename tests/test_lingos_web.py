@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time as _t
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import unittest
 from pathlib import Path
 
@@ -136,6 +137,40 @@ class WebTest(unittest.TestCase):
         st, body = self.req("GET", "/api/notify/settings")
         self.assertEqual(st, 200)
         self.assertNotIn("mail-secret", body)
+
+    def test_03b_camera_snapshot_proxy(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        payload = b"\x89PNG\r\n\x1a\n" + b"x" * 32
+        class Img(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            def log_message(self, *a):
+                pass
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Img)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            st, body = self.req("POST", "/api/cameras", {
+                "name": "snap", "protocol": "http",
+                "url": "http://127.0.0.1:%d/live" % httpd.server_address[1],
+                "snapshot": "http://127.0.0.1:%d/snap" % httpd.server_address[1]})
+            self.assertEqual(st, 200)
+            did = json.loads(body)["id"]
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("GET", "/api/cameras/%s/snapshot" % did,
+                         headers={"Cookie": WebTest.cookie})
+            r = conn.getresponse()
+            self.assertEqual(r.status, 200)
+            self.assertEqual(r.getheader("Content-Type"), "image/png")
+            self.assertEqual(r.read(), payload)
+            conn.close()
+            self.req("DELETE", "/api/devices/" + did,
+                     extra_headers={"X-Lingos-Root-Key": getattr(WebTest, "root_key", "")})
+        finally:
+            httpd.shutdown(); httpd.server_close()
 
     def test_03_second_setup_rejected(self):
         st, _ = self.req("POST", "/api/setup", {"username": "x", "password": "12345678"})

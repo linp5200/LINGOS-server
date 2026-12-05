@@ -1171,6 +1171,19 @@ class Handler(BaseHTTPRequestHandler):
             }], "active": "deepseek-official" if configured else "",
                "ready": bool(h.get("ready")), "detail": "模型凭据未配置" if not configured else ""})
             return
+        if path.startswith("/api/cameras/") and path.endswith("/snapshot"):
+            usr = self._require("admin")
+            if not usr:
+                return
+            dev_id = urllib.parse.unquote(path[len("/api/cameras/"):-len("/snapshot")].strip("/"))
+            code, raw, ctype = self._camera_snapshot(dev_id)
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         if path == "/api/cameras":
             usr = self._require()
             if not usr:
@@ -2714,6 +2727,34 @@ class Handler(BaseHTTPRequestHandler):
             self.store.add_device(dev_id, name, "camera", proto, 1, state)
         self.store.event("device", "camera upsert %s (%s)" % (dev_id, proto))
         return {"ok": True, "id": dev_id, "state": state}
+
+    def _camera_snapshot(self, dev_id: str) -> tuple[int, bytes, str]:
+        """Fetch an admin-configured snapshot URL server-side.
+
+        RTSP/RTMP cannot be played by a browser; a snapshot URL (or an ONVIF
+        gateway exposing JPEG) is the minimum cross-browser preview contract.
+        """
+        dev = self.store.get_device(dev_id)
+        if not dev or dev.get("type") != "camera":
+            return 404, b"", "application/json"
+        state = dev.get("state") or {}
+        url = str(state.get("snapshot") or "").strip()
+        if not url:
+            return 501, json.dumps({"error": "camera has no snapshot URL"}).encode(), "application/json"
+        if not (url.startswith("http://") or url.startswith("https://")):
+            return 400, json.dumps({"error": "snapshot must be http(s)"}).encode(), "application/json"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "LING-OS/camera"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                ctype = (resp.headers.get("Content-Type") or "").split(";")[0]
+                raw = resp.read(8 * 1024 * 1024 + 1)
+            if len(raw) > 8 * 1024 * 1024:
+                return 502, json.dumps({"error": "snapshot too large"}).encode(), "application/json"
+            if not ctype.startswith("image/"):
+                return 502, json.dumps({"error": "snapshot is not an image"}).encode(), "application/json"
+            return 200, raw, ctype
+        except Exception as exc:
+            return 502, json.dumps({"error": "snapshot unavailable", "detail": str(exc)[:120]}).encode(), "application/json"
 
     @staticmethod
     def _weather_fetch(city: str) -> dict:
