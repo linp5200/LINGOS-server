@@ -640,6 +640,8 @@ class Handler(BaseHTTPRequestHandler):
     pair_fails: dict = {}
     weather_cache: dict = {}
     scene_lock = threading.Lock()
+    recorders: dict = {}
+    recorder_lock = threading.Lock()
 
     # ---- helpers ----
     def _redirect(self, location: str) -> None:
@@ -1184,6 +1186,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(raw)
+            return
+        if path.startswith("/api/cameras/") and path.endswith("/recordings"):
+            if not self._require("admin"):
+                return
+            dev_id = urllib.parse.unquote(path[len("/api/cameras/"):-len("/recordings")].strip("/"))
+            self._json(200, {"recordings": self._camera_recordings(dev_id)})
             return
         if path == "/api/cameras":
             usr = self._require()
@@ -2289,6 +2297,24 @@ class Handler(BaseHTTPRequestHandler):
             detail = "发现 %d 个 ONVIF 设备" % len(found) if found else "没有设备回应（网络/组播/设备都要开）"
             self._json(200, {"devices": found, "count": len(found), "detail": detail})
             return
+        if path.startswith("/api/cameras/") and path.endswith("/record"):
+            usr = self._require("admin")
+            if not usr:
+                return
+            dev_id = urllib.parse.unquote(path[len("/api/cameras/"):-len("/record")].strip("/"))
+            try:
+                result = self._camera_record(dev_id, str(body.get("action") or ""))
+            except KeyError:
+                self._json(404, {"error": "camera not found"})
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+            except RuntimeError as exc:
+                self._json(501, {"error": str(exc)})
+            except Exception as exc:
+                self._json(500, {"error": "record failed", "detail": str(exc)[:120]})
+            else:
+                self._json(200, result)
+            return
         if path == "/api/cameras":
             usr = self._require()
             if not usr:
@@ -2880,6 +2906,58 @@ class Handler(BaseHTTPRequestHandler):
             self.store.add_device(dev_id, name, "camera", proto, 1, state)
         self.store.event("device", "camera upsert %s (%s)" % (dev_id, proto))
         return {"ok": True, "id": dev_id, "state": state}
+
+    def _camera_record(self, dev_id: str, action: str) -> dict:
+        dev = self.store.get_device(dev_id)
+        if not dev or dev.get("type") != "camera":
+            raise KeyError("camera not found")
+        stream = str((dev.get("state") or {}).get("stream") or "").strip()
+        if not stream.lower().startswith(("rtsp://", "rtmp://")):
+            raise ValueError("recording needs rtsp/rtmp stream")
+        key = dev_id.replace("/", "_")[:96]
+        with Handler.recorder_lock:
+            proc = Handler.recorders.get(dev_id)
+            if action == "stop":
+                if proc is None:
+                    return {"ok": True, "recording": False}
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                Handler.recorders.pop(dev_id, None)
+                return {"ok": True, "recording": False}
+            if action != "start":
+                raise ValueError("action must be start/stop")
+            if proc is not None and proc.poll() is None:
+                return {"ok": True, "recording": True, "pid": proc.pid}
+            exe = os.environ.get("LINGOS_FFMPEG", "ffmpeg")
+            if not shutil.which(exe):
+                raise RuntimeError("ffmpeg not installed")
+            out_dir = self.store.root / "data" / "recordings" / key
+            out_dir.mkdir(parents=True, exist_ok=True)
+            pattern = str(out_dir / "%Y%m%d-%H%M%S.mp4")
+            cmd = [exe, "-hide_banner", "-loglevel", "error", "-y"]
+            if stream.lower().startswith("rtsp://"):
+                cmd += ["-rtsp_transport", "tcp"]
+            cmd += ["-i", stream, "-c", "copy", "-f", "segment",
+                    "-segment_time", "300", "-strftime", "1", pattern]
+            p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            Handler.recorders[dev_id] = p
+            return {"ok": True, "recording": True, "pid": p.pid, "dir": str(out_dir)}
+
+    @staticmethod
+    def _camera_recordings(dev_id: str) -> list:
+        key = dev_id.replace("/", "_")[:96]
+        root = Handler.store.root / "data" / "recordings" / key
+        out = []
+        if root.is_dir():
+            for f in sorted(root.glob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True)[:200]:
+                out.append({"name": f.name, "size": f.stat().st_size, "mtime": int(f.stat().st_mtime)})
+        return out
 
     def _camera_snapshot(self, dev_id: str) -> tuple[int, bytes, str]:
         """Fetch an admin-configured snapshot URL server-side.

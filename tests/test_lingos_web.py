@@ -311,6 +311,31 @@ class WebTest(unittest.TestCase):
         finally:
             httpd.shutdown(); httpd.server_close()
 
+    def test_03h_camera_record_start_stop(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        fake = Path(self.tmp) / "fake-ffmpeg-sleep"
+        fake.write_text("#!/bin/sh\nsleep 30\n", encoding="utf-8")
+        fake.chmod(0o755)
+        os.environ["LINGOS_FFMPEG"] = str(fake)
+        try:
+            st, body = self.req("POST", "/api/cameras", {
+                "name": "rec", "protocol": "rtsp",
+                "url": "rtsp://127.0.0.1:1/no-camera", "snapshot": ""})
+            self.assertEqual(st, 200)
+            did = json.loads(body)["id"]
+            st, body = self.req("POST", "/api/cameras/%s/record" % did, {"action": "start"})
+            self.assertEqual(st, 200)
+            self.assertTrue(json.loads(body)["recording"])
+            st, body = self.req("GET", "/api/cameras/%s/recordings" % did)
+            self.assertEqual(st, 200)
+            st, body = self.req("POST", "/api/cameras/%s/record" % did, {"action": "stop"})
+            self.assertEqual(st, 200)
+            self.assertFalse(json.loads(body)["recording"])
+            self.req("DELETE", "/api/devices/" + did,
+                     extra_headers={"X-Lingos-Root-Key": getattr(WebTest, "root_key", "")})
+        finally:
+            os.environ.pop("LINGOS_FFMPEG", None)
+
     def test_03_second_setup_rejected(self):
         st, _ = self.req("POST", "/api/setup", {"username": "x", "password": "12345678"})
         self.assertEqual(st, 409)
