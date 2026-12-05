@@ -979,7 +979,7 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
         if path == "/api/live":
-            usr = self._require()
+            usr = self._require("admin")
             if not usr:
                 return
             rooms = ["全部"]

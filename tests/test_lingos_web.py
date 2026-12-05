@@ -397,6 +397,8 @@ class WebTest(unittest.TestCase):
         st, body = self.req("GET", "/api/cameras")
         self.assertEqual(st, 200)
         self.assertNotIn("secret", json.dumps(json.loads(body)["cameras"]))
+        st, _ = self.req("GET", "/api/live")
+        self.assertEqual(st, 403)  # live events/devices are admin-only
         self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
 
     def test_12b_ai_key_requires_reauth(self):
