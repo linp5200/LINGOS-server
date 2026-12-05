@@ -414,6 +414,9 @@ class WebTest(unittest.TestCase):
         old_time = _t.time() - 10 * 86400
         os.utime(old, (old_time, old_time))
         try:
+            self.req("POST", "/api/settings", {"recording_keep_days": "3"})
+            st, body = self.req("GET", "/api/settings")
+            self.assertEqual(json.loads(body)["settings"]["recording_keep_days"], "3")
             st, body = self.req("POST", "/api/cameras/%s/recordings/cleanup" % did, {"keep_days": 7})
             self.assertEqual(st, 200)
             out = json.loads(body)

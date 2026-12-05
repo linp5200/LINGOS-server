@@ -1337,7 +1337,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             keys = ("ha_url", "ha_token", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "mqtt_prefix", "miio_devices",
                     "notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_from",
-                    "sms_provider", "sms_key", "sms_url", "alert_action_webhook", "display_name", "language", "weather_city")
+                    "sms_provider", "sms_key", "sms_url", "alert_action_webhook", "recording_keep_days", "display_name", "language", "weather_city")
             self._json(200, {"settings": {k: self.store.setting_get(k, "") for k in keys}})
             return
         if path == "/api/events":
@@ -2212,7 +2212,7 @@ class Handler(BaseHTTPRequestHandler):
             allowed = ("ha_url", "ha_token", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "mqtt_prefix", "miio_devices",
                        "notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_from",
                        "weather_city",
-                       "sms_provider", "sms_key", "sms_url", "alert_action_webhook", "display_name", "language")
+                       "sms_provider", "sms_key", "sms_url", "alert_action_webhook", "recording_keep_days", "display_name", "language")
             for k, v in (body or {}).items():
                 if k not in allowed:
                     continue
@@ -3494,6 +3494,19 @@ class Handler(BaseHTTPRequestHandler):
         return out
 
     @staticmethod
+    def _recording_cleanup_loop() -> None:
+        while True:
+            time.sleep(6 * 3600)
+            try:
+                keep = int(Handler.store.setting_get("recording_keep_days", "7") or 7)
+                keep = max(1, min(keep, 365))
+                for dev in Handler.store.devices():
+                    if dev.get("type") == "camera":
+                        Handler._camera_recordings_cleanup(dev.get("id") or "", keep)
+            except Exception:
+                continue
+
+    @staticmethod
     def _scene_execute(scene: dict) -> dict:
         results = []
         for a in scene.get("actions") or []:
@@ -3939,6 +3952,7 @@ def main() -> int:
             print(f"ai socket bridge not started: {exc}", file=sys.stderr)
     Handler.manager = DeviceManager(store)
     threading.Thread(target=Handler._scene_scheduler, daemon=True).start()
+    threading.Thread(target=Handler._recording_cleanup_loop, daemon=True).start()
     Handler.web_dir = web
     Handler.lan = args.lan
     Handler.pair_code = "".join(secrets.choice("0123456789") for _ in range(6)) if args.lan else ""
