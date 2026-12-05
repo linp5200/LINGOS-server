@@ -1349,8 +1349,9 @@ class Handler(BaseHTTPRequestHandler):
             if not self._require():
                 return
             city = str(self.store.setting_get("weather_city", "Shanghai") or "Shanghai")[:64]
+            force = str((q.get("refresh") or ["0"])[0]).lower() in ("1", "true", "yes")
             try:
-                self._json(200, self._weather_get(city))
+                self._json(200, self._weather_get(city, force))
             except Exception as exc:
                 self._json(502, {"error": "weather unavailable", "detail": str(exc)[:160]})
             return
@@ -3211,10 +3212,10 @@ class Handler(BaseHTTPRequestHandler):
             "desc": desc[:120],
         }
 
-    def _weather_get(self, city: str) -> dict:
+    def _weather_get(self, city: str, force: bool = False) -> dict:
         now = time.time()
         cached = Handler.weather_cache.get(city)
-        if cached and now - float(cached.get("at") or 0) < 600:
+        if not force and cached and now - float(cached.get("at") or 0) < 600:
             return dict(cached, stale=False)
         try:
             cur = self._weather_fetch(city)

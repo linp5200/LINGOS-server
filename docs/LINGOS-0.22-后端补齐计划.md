@@ -14,8 +14,8 @@
 
 ### P0：用户明确要求且后端未闭环
 
-- [x] 天气：`GET /api/weather`、`POST /api/weather` 城市、10 分钟缓存、超时、失败态（0.22.0）
-- [x] 预警：history/config/status、ack（0.22.4）、handle（0.22.9）、外部 webhook dispatch（0.22.10）；数据源健康已读日志
+- [x] 天气：API/城市/缓存/失败态（0.22.0）；前端卡片+强制刷新（0.22.16）
+- [x] 预警：history/config/status、ack/handle/dispatch（0.22.4/9/10）；前端卡片不把 unknown 当“无预警”（0.22.16）
 - [x] 通知：`smtp_pass` 保存、邮件测试、SMS webhook/generic 通用 POST（0.22.8）；具体服务商模板未接入
 - [x] MQTT：订阅 `<prefix>/<device_id>/state` 并合并状态回写（0.22.1）；连接健康/重连状态未做
 - [x] 摄像头 snapshot 代理（0.22.2）
