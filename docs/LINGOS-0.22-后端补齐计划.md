@@ -15,7 +15,7 @@
 ### P0：用户明确要求且后端未闭环
 
 - [x] 天气：`GET /api/weather`、`POST /api/weather` 城市、10 分钟缓存、超时、失败态（0.22.0）
-- [x] 预警：`/api/alert/history|config|status`、`POST /api/alert/ack` 确认（0.22.4）；数据源健康/外部处置待补
+- [x] 预警：history/config/status、ack 确认（0.22.4）、handle 处置记录（0.22.9）；数据源健康已读日志、外部联动未做
 - [x] 通知：`smtp_pass` 保存、邮件测试、SMS webhook/generic 通用 POST（0.22.8）；具体服务商模板未接入
 - [x] MQTT：订阅 `<prefix>/<device_id>/state` 并合并状态回写（0.22.1）；连接健康/重连状态未做
 - [x] 摄像头 snapshot 代理（0.22.2）
@@ -60,6 +60,7 @@
 - 摄像头 snapshot 代理
 - 告警确认 ack
 - 告警源健康日志读取
+- 告警处置记录
 - 场景定时调度
 - RTSP 单帧抓取
 - SMS 通用 webhook

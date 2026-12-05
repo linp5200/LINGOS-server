@@ -1698,6 +1698,24 @@ class Handler(BaseHTTPRequestHandler):
             self.store.event("scene", f"run {sid} ok={sum(1 for x in result['results'] if x['ok'])}/{len(result['results'])}")
             self._json(200, result)
             return
+        if path == "/api/alert/handle":
+            usr = self._require("admin")
+            if not usr:
+                return
+            aid = str(body.get("id") or "").strip()
+            note = str(body.get("note") or "").strip()[:200]
+            if not aid or ".." in aid or aid.startswith("/"):
+                self._json(400, {"error": "invalid alert id"})
+                return
+            acks = self._alert_acks_read()
+            rec = dict(acks.get(aid) or {})
+            rec.update({"by": usr["username"], "at": int(time.time()),
+                        "handled": True, "note": note})
+            acks[aid] = rec
+            self._alert_acks_write(acks)
+            self.store.event("alert", f"handled {aid[:120]} by {usr['username']}")
+            self._json(200, {"ok": True, "id": aid, "handled": True, "note": note})
+            return
         if path == "/api/alert/ack":
             usr = self._require("admin")
             if not usr:
@@ -3015,7 +3033,10 @@ class Handler(BaseHTTPRequestHandler):
         out.sort(key=lambda x: float(x.get("ts") or 0), reverse=True)
         acks = Handler._alert_acks_read()
         for it in out:
-            it["acked"] = it.get("id") in acks
+            rec = acks.get(it.get("id")) or {}
+            it["acked"] = bool(rec)
+            it["handled"] = bool(rec.get("handled"))
+            it["handle_note"] = str(rec.get("note") or "")[:200]
         return out[:limit]
 
     ALERT_DEFAULTS = {
