@@ -336,6 +336,34 @@ class WebTest(unittest.TestCase):
         finally:
             os.environ.pop("LINGOS_FFMPEG", None)
 
+    def test_03i_camera_mjpeg_stream(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        img = Path(self.tmp) / "mjpeg.jpg"
+        img.write_bytes(b"\xff\xd8\xff\xe0JPEG1\xff\xd9")
+        fake = Path(self.tmp) / "fake-ffmpeg-mjpeg"
+        fake.write_text("#!/bin/sh\ncat \"%s\"\nsleep 0.05\ncat \"%s\"\n" % (img, img), encoding="utf-8")
+        fake.chmod(0o755)
+        os.environ["LINGOS_FFMPEG"] = str(fake)
+        try:
+            st, body = self.req("POST", "/api/cameras", {
+                "name": "mjpeg", "protocol": "rtsp",
+                "url": "rtsp://127.0.0.1:1/no-camera", "snapshot": ""})
+            self.assertEqual(st, 200)
+            did = json.loads(body)["id"]
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=8)
+            conn.request("GET", "/api/cameras/%s/mjpeg" % did,
+                         headers={"Cookie": WebTest.cookie})
+            r = conn.getresponse()
+            self.assertEqual(r.status, 200)
+            self.assertIn("multipart/x-mixed-replace", r.getheader("Content-Type", ""))
+            raw = r.read()
+            self.assertGreaterEqual(raw.count(b"\xff\xd8"), 2)
+            conn.close()
+            self.req("DELETE", "/api/devices/" + did,
+                     extra_headers={"X-Lingos-Root-Key": getattr(WebTest, "root_key", "")})
+        finally:
+            os.environ.pop("LINGOS_FFMPEG", None)
+
     def test_03_second_setup_rejected(self):
         st, _ = self.req("POST", "/api/setup", {"username": "x", "password": "12345678"})
         self.assertEqual(st, 409)

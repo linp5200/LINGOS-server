@@ -1174,6 +1174,14 @@ class Handler(BaseHTTPRequestHandler):
             }], "active": "deepseek-official" if configured else "",
                "ready": bool(h.get("ready")), "detail": "模型凭据未配置" if not configured else ""})
             return
+        if path.startswith("/api/cameras/") and path.endswith("/mjpeg"):
+            if not self._require("admin"):
+                return
+            dev_id = urllib.parse.unquote(path[len("/api/cameras/"):-len("/mjpeg")].strip("/"))
+            code, msg = self._camera_mjpeg(dev_id)
+            if code != 200:
+                self._json(code, {"error": msg})
+            return
         if path.startswith("/api/cameras/") and path.endswith("/snapshot"):
             usr = self._require("admin")
             if not usr:
@@ -2906,6 +2914,62 @@ class Handler(BaseHTTPRequestHandler):
             self.store.add_device(dev_id, name, "camera", proto, 1, state)
         self.store.event("device", "camera upsert %s (%s)" % (dev_id, proto))
         return {"ok": True, "id": dev_id, "state": state}
+
+    def _camera_mjpeg(self, dev_id: str) -> tuple[int, str]:
+        dev = self.store.get_device(dev_id)
+        if not dev or dev.get("type") != "camera":
+            return 404, "camera not found"
+        stream = str((dev.get("state") or {}).get("stream") or "").strip()
+        if not stream.lower().startswith(("rtsp://", "rtmp://")):
+            return 400, "mjpeg needs rtsp/rtmp stream"
+        exe = os.environ.get("LINGOS_FFMPEG", "ffmpeg")
+        if not shutil.which(exe):
+            return 501, "ffmpeg not installed"
+        cmd = [exe, "-hide_banner", "-loglevel", "error"]
+        if stream.lower().startswith("rtsp://"):
+            cmd += ["-rtsp_transport", "tcp"]
+        cmd += ["-i", stream, "-an", "-f", "mjpeg", "-q:v", "5", "-"]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except Exception as exc:
+            return 502, str(exc)[:120]
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        buf = b""
+        frames = 0
+        deadline = time.time() + 30
+        try:
+            while frames < 150 and time.time() < deadline:
+                chunk = proc.stdout.read(65536) if proc.stdout else b""
+                if not chunk:
+                    break
+                buf += chunk
+                while True:
+                    a = buf.find(b"\xff\xd8")
+                    b = buf.find(b"\xff\xd9", a + 2) if a >= 0 else -1
+                    if a < 0 or b < 0:
+                        break
+                    jpg = buf[a:b + 2]
+                    buf = buf[b + 2:]
+                    self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " +
+                                     str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
+                    self.wfile.flush()
+                    frames += 1
+                    if frames >= 150:
+                        break
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            try:
+                proc.terminate(); proc.wait(timeout=3)
+            except Exception:
+                try: proc.kill()
+                except Exception: pass
+        return 200, ""
 
     def _camera_record(self, dev_id: str, action: str) -> dict:
         dev = self.store.get_device(dev_id)
