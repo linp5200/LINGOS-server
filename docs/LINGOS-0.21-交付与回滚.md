@@ -2,7 +2,7 @@
 
 ## 版本基线
 
-- 最终测试版本：`0.21.4` / `f848a37` / tag `v0.21.4`
+- 最终测试版本：`0.21.11` / `df80600` / tag `v0.21.11`
 - 默认前端：`/`（`webdesk/app.html`）
 - 旧版控制台：`/legacy`
 - DSH：固定 0.2.1-alpha.1，LING OS 只改自有适配层
@@ -19,6 +19,9 @@
 - token：app/pair 24h；Bearer 只允许设备/MCP 白名单；admin 设置/备份/文件/AI 默认拒绝 Bearer
 - 校验：`scripts/validate-syntax.sh` rc=0；Web 测试 30；设备测试 7；C bridge 6；HA mock 1
 - 真实浏览器：默认首页、首配、root key、add/help 焦点、legacy 登录与异步回复
+- MCP：HTTP 与 LAN HTTPS 下签发 token → `/api/mcp/health` 200，DSH/C bridge connected
+- 设备刷新：`/api/live` + 30s 轮询/刷新按钮；HA mock discover/lock
+- 安全收口：Bearer 默认只允许设备/MCP 白名单；C/WS/agent socket 拒绝 `nook_ask`；LAN 强制 TLS；AI key 需密码/root key
 
 ## 备份
 
