@@ -1325,6 +1325,7 @@ class Handler(BaseHTTPRequestHandler):
                 unacked = sum(1 for a in alerts if not a.get("acked"))
                 self._json(200, {"config": cfg, "alerts": alerts, "count": len(alerts),
                                  "unacked": unacked, "engine": "lingos_alertd",
+                                 "sources": self._alert_source_health(),
                                  "restart_required_for_changes": True})
             return
         if path == "/api/logs":
@@ -2899,6 +2900,38 @@ class Handler(BaseHTTPRequestHandler):
         item = dict(cur, city=city, at=now, updated=iso(), stale=False)
         Handler.weather_cache[city] = item
         return item
+
+    @staticmethod
+    def _alert_source_health() -> dict:
+        """Best-effort read of alertd's source health log line.
+
+        alertd is the only process that knows whether USGS/EEW/NMC were
+        actually reachable; the Web API must not claim "all clear" when the
+        daemon never reported.  Unknown is a first-class state.
+        """
+        out = {"state": "unknown", "attempted": None, "failed": None, "last_fail": None}
+        root = Handler.store.root / "log"
+        best = None
+        for name in ("lingos_alertd.log", "lingos.log"):
+            p = root / name
+            if not p.is_file():
+                continue
+            try:
+                if p.stat().st_size > 2 * 1024 * 1024:
+                    with open(p, "rb") as f:
+                        f.seek(-2 * 1024 * 1024, os.SEEK_END)
+                        raw = f.read().decode("utf-8", "replace")
+                else:
+                    raw = p.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                continue
+            for m in re.finditer(r"alert sources:\s*(\d+)\s*attempted\s*/\s*(\d+)\s*failed", raw):
+                best = (int(m.group(1)), int(m.group(2)))
+        if best:
+            att, fail = best
+            out.update({"attempted": att, "failed": fail,
+                        "state": "degraded" if att > 0 and fail >= att else ("ok" if att > 0 else "unknown")})
+        return out
 
     @staticmethod
     def _alert_acks_path() -> Path:

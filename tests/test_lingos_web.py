@@ -188,9 +188,14 @@ class WebTest(unittest.TestCase):
         self.assertFalse(json.loads(body)["config"]["fallback_to_offline"] == 0)
         st, _ = self.req("POST", "/api/alert/config", {"cpu_threshold": 1})
         self.assertEqual(st, 400)
+        logdir = self.store.root / "log"
+        logdir.mkdir(parents=True, exist_ok=True)
+        (logdir / "lingos_alertd.log").write_text(
+            "alert sources: 4 attempted / 0 failed (last fail at 0)\n", encoding="utf-8")
         st, body = self.req("GET", "/api/alert/status")
         self.assertEqual(st, 200)
         self.assertEqual(json.loads(body)["config"]["cpu_threshold"], 75)
+        self.assertEqual(json.loads(body)["sources"]["state"], "ok")
 
     def test_03d_scene_create_run_delete(self):
         self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
