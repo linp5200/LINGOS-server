@@ -638,6 +638,7 @@ class Handler(BaseHTTPRequestHandler):
     chat_sock: str = ""
     manager: DeviceManager | None = None
     pair_fails: dict = {}
+    weather_cache: dict = {}
 
     # ---- helpers ----
     def _redirect(self, location: str) -> None:
@@ -1257,13 +1258,56 @@ class Handler(BaseHTTPRequestHandler):
                 return
             keys = ("ha_url", "ha_token", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "mqtt_prefix", "miio_devices",
                     "notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_from",
-                    "sms_provider", "sms_key", "display_name", "language")
+                    "sms_provider", "sms_key", "display_name", "language", "weather_city")
             self._json(200, {"settings": {k: self.store.setting_get(k, "") for k in keys}})
             return
         if path == "/api/events":
             if not self._require("admin"):
                 return
             self._json(200, {"events": self.store.events()})
+            return
+        if path == "/api/weather":
+            if not self._require():
+                return
+            city = str(self.store.setting_get("weather_city", "Shanghai") or "Shanghai")[:64]
+            try:
+                self._json(200, self._weather_get(city))
+            except Exception as exc:
+                self._json(502, {"error": "weather unavailable", "detail": str(exc)[:160]})
+            return
+        if path == "/api/alert/history":
+            if not self._require("admin"):
+                return
+            try:
+                limit = max(1, min(int((q.get("limit") or ["50"])[0]), 200))
+            except ValueError:
+                limit = 50
+            alerts = self._alert_history(limit)
+            self._json(200, {"alerts": alerts, "count": len(alerts)})
+            return
+        if path == "/api/logs":
+            if not self._require("admin"):
+                return
+            name = (q.get("name") or [""])[0]
+            try:
+                lines = int((q.get("lines") or ["200"])[0])
+            except ValueError:
+                lines = 200
+            try:
+                if not name:
+                    root = (self.store.root / "log")
+                    items = []
+                    if root.is_dir():
+                        for f in sorted(root.glob("*.log")):
+                            items.append({"name": f.name, "size": f.stat().st_size})
+                    self._json(200, {"logs": items})
+                    return
+                content = self._log_tail(name, lines)
+                self._json(200, {"name": name, "lines": max(1, min(lines, 1000)), "content": content})
+            except FileNotFoundError:
+                self._json(404, {"error": "log not found"})
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
             return
         if path == "/api/mcp/pending":
             usr = self._require("admin")
@@ -1572,6 +1616,18 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.store.event("ai", "model credentials configured")
             self._json(200, {"ok": True, "model_configured": True})
+            return
+        if path == "/api/weather":
+            usr = self._require("admin")
+            if not usr:
+                return
+            city = str(body.get("city") or "").strip()
+            if not city or len(city) > 64 or any(ord(c) < 32 for c in city):
+                self._json(400, {"error": "invalid city"})
+                return
+            self.store.setting_set("weather_city", city)
+            Handler.weather_cache.pop(city, None)
+            self._json(200, {"ok": True, "city": city})
             return
         if path == "/api/mcp/token":
             usr = self._require("admin")
@@ -1947,6 +2003,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             allowed = ("ha_url", "ha_token", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "mqtt_prefix", "miio_devices",
                        "notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_from",
+                       "weather_city",
                        "sms_provider", "sms_key", "display_name", "language")
             for k, v in (body or {}).items():
                 if k not in allowed:
@@ -2109,7 +2166,7 @@ class Handler(BaseHTTPRequestHandler):
             if usr["role"] != "admin":
                 self._json(403, {"error": "admin required"})
                 return
-            allowed = ("notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_from",
+            allowed = ("notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_from",
                        "sms_provider", "sms_key")
             for k, v in (body or {}).items():
                 if k not in allowed:
@@ -2657,6 +2714,78 @@ class Handler(BaseHTTPRequestHandler):
             self.store.add_device(dev_id, name, "camera", proto, 1, state)
         self.store.event("device", "camera upsert %s (%s)" % (dev_id, proto))
         return {"ok": True, "id": dev_id, "state": state}
+
+    @staticmethod
+    def _weather_fetch(city: str) -> dict:
+        base = (os.environ.get("LINGOS_WEATHER_URL") or "https://wttr.in").rstrip("/")
+        url = base + "/" + urllib.parse.quote(city, safe="") + "?format=j1"
+        req = urllib.request.Request(url, headers={"User-Agent": "LING-OS/weather"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            raw = resp.read(512 * 1024 + 1)
+        if len(raw) > 512 * 1024:
+            raise ValueError("weather response too large")
+        data = json.loads(raw.decode("utf-8", "replace"))
+        cur = (data.get("current_condition") or [{}])[0]
+        desc = ""
+        try:
+            desc = str((cur.get("weatherDesc") or [{}])[0].get("value") or "")
+        except Exception:
+            desc = ""
+        return {
+            "temp_c": cur.get("temp_C"),
+            "feels_like_c": cur.get("FeelsLikeC"),
+            "humidity": cur.get("humidity"),
+            "wind_kmph": cur.get("windspeedKmph"),
+            "desc": desc[:120],
+        }
+
+    def _weather_get(self, city: str) -> dict:
+        now = time.time()
+        cached = Handler.weather_cache.get(city)
+        if cached and now - float(cached.get("at") or 0) < 600:
+            return dict(cached, stale=False)
+        try:
+            cur = self._weather_fetch(city)
+        except Exception as exc:
+            if cached:
+                return dict(cached, stale=True, error=str(exc)[:160])
+            raise
+        item = dict(cur, city=city, at=now, updated=iso(), stale=False)
+        Handler.weather_cache[city] = item
+        return item
+
+    @staticmethod
+    def _alert_history(limit: int = 50) -> list:
+        root = Handler.store.root / "data" / "alerts"
+        out = []
+        if not root.is_dir():
+            return out
+        for p in sorted(root.rglob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+            if len(out) >= limit:
+                break
+            try:
+                item = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(item, dict):
+                    item.setdefault("ts", item.get("timestamp") or 0)
+                    out.append(item)
+            except Exception:
+                continue
+        out.sort(key=lambda x: float(x.get("ts") or 0), reverse=True)
+        return out[:limit]
+
+    @staticmethod
+    def _log_tail(name: str, lines: int = 200) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+\.log", name or ""):
+            raise ValueError("invalid log name")
+        root = (Handler.store.root / "log").resolve()
+        p = (root / name).resolve()
+        if not str(p).startswith(str(root) + os.sep) or not p.is_file():
+            raise FileNotFoundError(name)
+        if p.stat().st_size > 4 * 1024 * 1024:
+            raise ValueError("log too large")
+        raw = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = max(1, min(int(lines), 1000))
+        return "\n".join(raw[-lines:])
 
     @staticmethod
     def _smtp_send(host: str, port: int, user: str, pw: str, sender: str, to: str, subject: str, body: str) -> tuple[bool, str]:

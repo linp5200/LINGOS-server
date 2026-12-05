@@ -95,6 +95,48 @@ class WebTest(unittest.TestCase):
         conn.close()
         self.assertEqual(r.status, 401)
 
+    def test_03a_weather_logs_alert_smtp(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        orig = server.Handler._weather_fetch
+        server.Handler._weather_fetch = staticmethod(lambda city: {
+            "temp_c": "18", "feels_like_c": "17", "humidity": "66",
+            "wind_kmph": "7", "desc": "多云"})
+        try:
+            st, body = self.req("POST", "/api/weather", {"city": "杭州"})
+            self.assertEqual(st, 200)
+            self.assertEqual(self.store.setting_get("weather_city", ""), "杭州")
+            st, body = self.req("GET", "/api/weather")
+            self.assertEqual(st, 200)
+            w = json.loads(body)
+            self.assertEqual(w["city"], "杭州")
+            self.assertEqual(w["temp_c"], "18")
+            self.assertFalse(w["stale"])
+        finally:
+            server.Handler._weather_fetch = staticmethod(orig)
+
+        logdir = self.store.root / "log"
+        logdir.mkdir(parents=True, exist_ok=True)
+        (logdir / "web.log").write_text("one\ntwo\nthree\n", encoding="utf-8")
+        st, body = self.req("GET", "/api/logs?name=web.log&lines=2")
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(body)["content"], "two\nthree")
+        st, _ = self.req("GET", "/api/logs?name=../webdesk.db")
+        self.assertIn(st, (400, 404))
+
+        adir = self.store.root / "data" / "alerts" / "2026-12-05"
+        adir.mkdir(parents=True, exist_ok=True)
+        (adir / "1.json").write_text(json.dumps({"title": "测试预警", "ts": 1, "level": "蓝色"}), encoding="utf-8")
+        st, body = self.req("GET", "/api/alert/history?limit=5")
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(body)["alerts"][0]["title"], "测试预警")
+
+        st, _ = self.req("POST", "/api/notify/settings", {"smtp_pass": "mail-secret"})
+        self.assertEqual(st, 200)
+        self.assertEqual(self.store.setting_get("smtp_pass", ""), "mail-secret")
+        st, body = self.req("GET", "/api/notify/settings")
+        self.assertEqual(st, 200)
+        self.assertNotIn("mail-secret", body)
+
     def test_03_second_setup_rejected(self):
         st, _ = self.req("POST", "/api/setup", {"username": "x", "password": "12345678"})
         self.assertEqual(st, 409)
