@@ -203,6 +203,8 @@ async function refreshAiStatus(){
 function show(v){view=v;render(v)}
 async function refreshLive(){
   if(!LIVE)return;
+  const oldScroll=content.scrollTop;
+  const oldRoom=(document.querySelector('.rooms .is-on')||{}).dataset?.room;
   try{
     const r=await fetch('/api/live',{credentials:'same-origin'});
     if(!r.ok)return;
@@ -210,7 +212,11 @@ async function refreshLive(){
     if(!Array.isArray(d.devices))return;
     devices=d.devices;rooms=Array.isArray(d.rooms)&&d.rooms.length?d.rooms:rooms;
     LIVE.devices=devices;LIVE.rooms=rooms;LIVE.stats=d.stats||LIVE.stats;LIVE.events=d.events||LIVE.events;
-    if(view==='home'||view==='devices')render(view);
+    if(view==='home'||view==='devices'){
+      render(view);
+      // Preserve the user's place and room filter across the 30s poll.
+      requestAnimationFrame(()=>{content.scrollTop=oldScroll;if(oldRoom!==undefined){const b=document.querySelector('[data-room="'+oldRoom+'"]');if(b)b.click();}});
+    }
   }catch(e){}
 }
 let addReturn=null,rootReturn=null;
