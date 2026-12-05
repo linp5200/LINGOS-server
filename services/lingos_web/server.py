@@ -793,6 +793,11 @@ class Handler(BaseHTTPRequestHandler):
             return ""
         return ""
 
+    def _mcp_configured(self) -> bool:
+        return bool(str(getattr(Handler, "mcp_token", "") or "").strip()
+                    or getattr(Handler, "mcp_clients", {})
+                    or getattr(Handler, "mcp_client_hashes", {}))
+
     def _mcp_ok(self) -> bool:
         return bool(self._mcp_client())
 
@@ -1254,7 +1259,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"pending": items})
             return
         if path.startswith("/api/mcp/"):
-            if not str(getattr(Handler, "mcp_token", "") or ""):
+            if not self._mcp_configured():
                 self._json(503, {"error": "mcp_not_configured"})
                 return
             if not self._mcp_ok():
@@ -1577,7 +1582,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "client": client})
             return
         if path == "/api/mcp/device_request":
-            if not str(getattr(Handler, "mcp_token", "") or ""):
+            if not self._mcp_configured():
                 self._json(503, {"error": "mcp_not_configured"})
                 return
             if not self._mcp_ok():
