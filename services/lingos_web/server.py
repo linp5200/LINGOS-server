@@ -639,6 +639,7 @@ class Handler(BaseHTTPRequestHandler):
     manager: DeviceManager | None = None
     pair_fails: dict = {}
     weather_cache: dict = {}
+    scene_lock = threading.Lock()
 
     # ---- helpers ----
     def _redirect(self, location: str) -> None:
@@ -1692,12 +1693,9 @@ class Handler(BaseHTTPRequestHandler):
             if not scene:
                 self._json(404, {"error": "scene not found"})
                 return
-            results = []
-            for a in scene.get("actions") or []:
-                res = self.manager.command(a["device_id"], a["cmd"], a.get("args") or {})
-                results.append({"device_id": a["device_id"], "cmd": a["cmd"], "ok": bool(res.get("ok")), "error": res.get("error", "")})
-            self.store.event("scene", f"run {sid} ok={sum(1 for x in results if x['ok'])}/{len(results)}")
-            self._json(200, {"ok": all(x["ok"] for x in results), "scene": sid, "results": results})
+            result = self._scene_execute(scene)
+            self.store.event("scene", f"run {sid} ok={sum(1 for x in result['results'] if x['ok'])}/{len(result['results'])}")
+            self._json(200, result)
             return
         if path == "/api/alert/ack":
             usr = self._require("admin")
@@ -3078,7 +3076,28 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("device not found: " + did[:64])
             args = a.get("args") if isinstance(a.get("args"), dict) else {}
             clean.append({"device_id": did[:128], "cmd": cmd[:64], "args": args})
-        return {"name": name, "actions": clean}
+        schedule = body.get("schedule")
+        if schedule in (None, "", {}):
+            schedule = None
+        elif isinstance(schedule, dict):
+            if "every_seconds" in schedule:
+                try:
+                    every = int(schedule.get("every_seconds"))
+                except (TypeError, ValueError):
+                    raise ValueError("invalid every_seconds")
+                if not (60 <= every <= 86400):
+                    raise ValueError("every_seconds must be 60..86400")
+                schedule = {"every_seconds": every}
+            elif "daily" in schedule:
+                daily = str(schedule.get("daily") or "").strip()
+                if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", daily):
+                    raise ValueError("daily must be HH:MM")
+                schedule = {"daily": daily}
+            else:
+                raise ValueError("schedule needs every_seconds or daily")
+        else:
+            raise ValueError("invalid schedule")
+        return {"name": name, "actions": clean, "schedule": schedule}
 
     @staticmethod
     def _diagnostics() -> dict:
@@ -3112,6 +3131,52 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
         return out
+
+    @staticmethod
+    def _scene_execute(scene: dict) -> dict:
+        results = []
+        for a in scene.get("actions") or []:
+            try:
+                res = Handler.manager.command(a["device_id"], a["cmd"], a.get("args") or {})
+            except Exception as exc:
+                res = {"ok": False, "error": str(exc)}
+            results.append({"device_id": a["device_id"], "cmd": a["cmd"],
+                            "ok": bool(res.get("ok")), "error": res.get("error", "")})
+        return {"ok": all(x["ok"] for x in results), "scene": scene.get("id"), "results": results}
+
+    @staticmethod
+    def _scene_scheduler() -> None:
+        """Run manual scenes' `schedule` (every_seconds / daily HH:MM).
+
+        A 30s tick is deliberate: no cron dependency, and UTC/local handling is
+        the same as the rest of the host.  Overlap is prevented by the lock.
+        """
+        while True:
+            time.sleep(30)
+            try:
+                now = time.time()
+                with Handler.scene_lock:
+                    scenes = Handler._scenes_read()
+                    changed = False
+                    for scene in scenes:
+                        sch = scene.get("schedule") or {}
+                        due = False
+                        if isinstance(sch, dict) and sch.get("every_seconds"):
+                            last = float(scene.get("last_run") or 0)
+                            due = now - last >= int(sch["every_seconds"]) - 5
+                        elif isinstance(sch, dict) and sch.get("daily"):
+                            last = float(scene.get("last_run") or 0)
+                            due = (time.strftime("%H:%M") == sch["daily"] and
+                                   time.strftime("%Y-%m-%d", time.localtime(last)) !=
+                                   time.strftime("%Y-%m-%d", time.localtime(now)))
+                        if due:
+                            Handler._scene_execute(scene)
+                            scene["last_run"] = int(now)
+                            changed = True
+                    if changed:
+                        Handler._scenes_write(scenes)
+            except Exception:
+                continue
 
     @staticmethod
     def _log_tail(name: str, lines: int = 200) -> str:
@@ -3497,6 +3562,7 @@ def main() -> int:
         except Exception as exc:
             print(f"ai socket bridge not started: {exc}", file=sys.stderr)
     Handler.manager = DeviceManager(store)
+    threading.Thread(target=Handler._scene_scheduler, daemon=True).start()
     Handler.web_dir = web
     Handler.lan = args.lan
     Handler.pair_code = "".join(secrets.choice("0123456789") for _ in range(6)) if args.lan else ""

@@ -198,8 +198,14 @@ class WebTest(unittest.TestCase):
         self.assertEqual(st, 200)
         did = json.loads(body)["device"]["id"]
         st, body = self.req("POST", "/api/scenes", {
-            "name": "回家", "actions": [{"device_id": did, "cmd": "on", "args": {}}]})
+            "name": "回家", "actions": [{"device_id": did, "cmd": "on", "args": {}}],
+            "schedule": {"every_seconds": 60}})
         self.assertEqual(st, 200)
+        self.assertEqual(json.loads(body)["scene"]["schedule"]["every_seconds"], 60)
+        st, _ = self.req("POST", "/api/scenes", {
+            "name": "bad", "actions": [{"device_id": did, "cmd": "on"}],
+            "schedule": {"daily": "25:99"}})
+        self.assertEqual(st, 400)
         sid = json.loads(body)["scene"]["id"]
         st, body = self.req("POST", "/api/scenes/%s/run" % sid, {})
         self.assertEqual(st, 200)

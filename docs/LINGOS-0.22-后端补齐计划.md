@@ -20,7 +20,7 @@
 - [x] MQTT：订阅 `<prefix>/<device_id>/state` 并合并状态回写（0.22.1）；连接健康/重连状态未做
 - [x] 摄像头 snapshot 代理（0.22.2）
 - [x] 摄像头：`/api/cameras/<id>/snapshot` 服务端抓取 JPEG/PNG（0.22.2）；RTSP 转码/录制未做
-- [x] 场景：`GET/POST/DELETE /api/scenes`、`POST /api/scenes/<id>/run`，动作串行执行（0.22.3）；定时/触发器未做
+- [x] 场景：CRUD + 手动执行（0.22.3）；`schedule` every_seconds / daily HH:MM 后台 30s 调度（0.22.5）；外部触发器未做
 - [x] 实时诊断：`GET /api/logs`、`GET /api/diagnostics`（0.22.3）
 
 ### P1：后端已具备，等待前端或真实设备
@@ -59,6 +59,7 @@
 - MQTT state 订阅与状态合并
 - 摄像头 snapshot 代理
 - 告警确认 ack
+- 场景定时调度
 
 ## 仍未完成
 
@@ -66,5 +67,5 @@
 - 告警数据源健康、外部处置
 - MQTT 状态订阅
 - 摄像头预览
-- 场景定时/触发器（手动执行已完成）
+- 场景外部触发器（定时已完成）
 - 进程/服务诊断（基础版已完成）
