@@ -1272,7 +1272,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             keys = ("ha_url", "ha_token", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "mqtt_prefix", "miio_devices",
                     "notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_from",
-                    "sms_provider", "sms_key", "sms_url", "display_name", "language", "weather_city")
+                    "sms_provider", "sms_key", "sms_url", "alert_action_webhook", "display_name", "language", "weather_city")
             self._json(200, {"settings": {k: self.store.setting_get(k, "") for k in keys}})
             return
         if path == "/api/events":
@@ -1716,6 +1716,25 @@ class Handler(BaseHTTPRequestHandler):
             self.store.event("alert", f"handled {aid[:120]} by {usr['username']}")
             self._json(200, {"ok": True, "id": aid, "handled": True, "note": note})
             return
+        if path == "/api/alert/dispatch":
+            usr = self._require("admin")
+            if not usr:
+                return
+            aid = str(body.get("id") or "").strip()
+            url = str(body.get("url") or self.store.setting_get("alert_action_webhook", "")).strip()
+            if not aid or not url:
+                self._json(400, {"error": "need alert id and alert_action_webhook"})
+                return
+            alerts = self._alert_history(200)
+            item = next((a for a in alerts if a.get("id") == aid), None)
+            if not item:
+                self._json(404, {"error": "alert not found"})
+                return
+            ok, msg = self._webhook_send(url, {"source": "ling-os-alert", "alert": item,
+                                               "handled_by": usr["username"]})
+            self.store.event("alert", f"dispatch {aid[:120]} ok={ok} by {usr['username']}")
+            self._json(200 if ok else 502, {"ok": ok, "detail": msg, "id": aid})
+            return
         if path == "/api/alert/ack":
             usr = self._require("admin")
             if not usr:
@@ -2128,7 +2147,7 @@ class Handler(BaseHTTPRequestHandler):
             allowed = ("ha_url", "ha_token", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "mqtt_prefix", "miio_devices",
                        "notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_from",
                        "weather_city",
-                       "sms_provider", "sms_key", "sms_url", "display_name", "language")
+                       "sms_provider", "sms_key", "sms_url", "alert_action_webhook", "display_name", "language")
             for k, v in (body or {}).items():
                 if k not in allowed:
                     continue
@@ -2291,7 +2310,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(403, {"error": "admin required"})
                 return
             allowed = ("notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_from",
-                       "sms_provider", "sms_key", "sms_url")
+                       "sms_provider", "sms_key", "sms_url", "alert_action_webhook")
             for k, v in (body or {}).items():
                 if k not in allowed:
                     continue

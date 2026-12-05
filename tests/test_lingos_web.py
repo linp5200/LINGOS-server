@@ -133,6 +133,25 @@ class WebTest(unittest.TestCase):
         self.assertEqual(alert["title"], "测试预警")
         st, _ = self.req("POST", "/api/alert/ack", {"id": alert["id"]})
         self.assertEqual(st, 200)
+        seen = {}
+        class Hook(BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                seen["body"] = self.rfile.read(n).decode()
+                out = b'{"ok":true}'
+                self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+            def log_message(self, *a):
+                pass
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Hook)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            self.req("POST", "/api/notify/settings", {
+                "alert_action_webhook": "http://127.0.0.1:%d/hook" % httpd.server_address[1]})
+            st, body = self.req("POST", "/api/alert/dispatch", {"id": alert["id"]})
+            self.assertEqual(st, 200)
+            self.assertIn("测试预警", seen["body"])
+        finally:
+            httpd.shutdown(); httpd.server_close()
         st, _ = self.req("POST", "/api/alert/handle", {"id": alert["id"], "note": "已电话确认"})
         self.assertEqual(st, 200)
         st, body = self.req("GET", "/api/alert/history?limit=5")
