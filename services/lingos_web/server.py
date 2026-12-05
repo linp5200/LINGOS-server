@@ -1258,7 +1258,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(403, {"error": "admin required"})
                 return
             keys = ("notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_from",
-                    "sms_provider", "sms_key")
+                    "sms_provider", "sms_url")
             self._json(200, {"settings": {k: self.store.setting_get(k, "") for k in keys}})
             return
         if path == "/api/settings":
@@ -1272,7 +1272,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             keys = ("ha_url", "ha_token", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "mqtt_prefix", "miio_devices",
                     "notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_from",
-                    "sms_provider", "sms_key", "display_name", "language", "weather_city")
+                    "sms_provider", "sms_key", "sms_url", "display_name", "language", "weather_city")
             self._json(200, {"settings": {k: self.store.setting_get(k, "") for k in keys}})
             return
         if path == "/api/events":
@@ -2110,7 +2110,7 @@ class Handler(BaseHTTPRequestHandler):
             allowed = ("ha_url", "ha_token", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "mqtt_prefix", "miio_devices",
                        "notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_from",
                        "weather_city",
-                       "sms_provider", "sms_key", "display_name", "language")
+                       "sms_provider", "sms_key", "sms_url", "display_name", "language")
             for k, v in (body or {}).items():
                 if k not in allowed:
                     continue
@@ -2273,7 +2273,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(403, {"error": "admin required"})
                 return
             allowed = ("notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_from",
-                       "sms_provider", "sms_key")
+                       "sms_provider", "sms_key", "sms_url")
             for k, v in (body or {}).items():
                 if k not in allowed:
                     continue
@@ -2525,7 +2525,17 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if channel == "sms":
                 prov = self.store.setting_get("sms_provider", "")
-                self._json(501, {"ok": False, "error": "短信服务商未接入", "detail": prov or "先配置 sms_provider"})
+                url = str(body.get("url") or self.store.setting_get("sms_url", "")).strip()
+                to = str(body.get("to") or self.store.setting_get("notify_email_to", "")).strip()
+                if prov not in ("webhook", "generic"):
+                    self._json(501, {"ok": False, "error": "短信服务商未接入", "detail": prov or "先配置 sms_provider=webhook/generic"})
+                    return
+                if not url or not to:
+                    self._json(400, {"ok": False, "error": "需要 sms_url 和收件号码"})
+                    return
+                ok, msg = self._sms_send(url, self.store.setting_get("sms_key", ""), to,
+                                         "LING OS 告警测试：家宅防线已接通。")
+                self._json(200 if ok else 502, {"ok": ok, "detail": msg})
                 return
             self._json(400, {"error": "channel 只支持 webhook/email/sms"})
             return
@@ -3275,6 +3285,21 @@ class Handler(BaseHTTPRequestHandler):
             return True, "sent"
         except Exception as e:
             return False, str(e)
+
+    @staticmethod
+    def _sms_send(url: str, key: str, to: str, text: str) -> tuple[bool, str]:
+        if not url.startswith(("http://", "https://")):
+            return False, "sms_url must be http(s)"
+        body = json.dumps({"to": to, "text": text}, ensure_ascii=False).encode("utf-8")
+        headers = {"Content-Type": "application/json", "User-Agent": "LING-OS/sms"}
+        if key:
+            headers["X-LingOS-Sms-Key"] = key
+        try:
+            req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+            with urllib.request.urlopen(req, timeout=8) as r:
+                return 200 <= r.status < 300, "HTTP %s" % r.status
+        except Exception as exc:
+            return False, str(exc)[:160]
 
     @staticmethod
     def _webhook_send(url: str, payload: dict) -> tuple[bool, str]:

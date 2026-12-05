@@ -16,7 +16,7 @@
 
 - [x] 天气：`GET /api/weather`、`POST /api/weather` 城市、10 分钟缓存、超时、失败态（0.22.0）
 - [x] 预警：`/api/alert/history|config|status`、`POST /api/alert/ack` 确认（0.22.4）；数据源健康/外部处置待补
-- [x] 通知：`smtp_pass` 保存修复、邮件测试保留、SMS 仍 501（0.22.0）
+- [x] 通知：`smtp_pass` 保存、邮件测试、SMS webhook/generic 通用 POST（0.22.8）；具体服务商模板未接入
 - [x] MQTT：订阅 `<prefix>/<device_id>/state` 并合并状态回写（0.22.1）；连接健康/重连状态未做
 - [x] 摄像头 snapshot 代理（0.22.2）
 - [x] 摄像头：`/api/cameras/<id>/snapshot` 抓 snapshot URL；无 snapshot 时用 ffmpeg 抓 RTSP/RTMP 单帧（0.22.7）；录制/连续转码未做
@@ -62,6 +62,7 @@
 - 告警源健康日志读取
 - 场景定时调度
 - RTSP 单帧抓取
+- SMS 通用 webhook
 
 ## 仍未完成
 

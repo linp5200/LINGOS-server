@@ -258,6 +258,35 @@ class WebTest(unittest.TestCase):
         finally:
             os.environ.pop("LINGOS_FFMPEG", None)
 
+    def test_03g_sms_webhook(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        seen = {}
+        class Sms(BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                seen["body"] = self.rfile.read(n).decode()
+                seen["key"] = self.headers.get("X-LingOS-Sms-Key")
+                out = b'{"ok":true}'
+                self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+            def log_message(self, *a):
+                pass
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Sms)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            st, _ = self.req("POST", "/api/notify/settings", {
+                "sms_provider": "webhook",
+                "sms_url": "http://127.0.0.1:%d/sms" % httpd.server_address[1],
+                "sms_key": "sms-secret"})
+            self.assertEqual(st, 200)
+            st, body = self.req("POST", "/api/notify/test", {"channel": "sms", "to": "13800000000"})
+            self.assertEqual(st, 200)
+            self.assertIn("13800000000", seen["body"])
+            self.assertEqual(seen["key"], "sms-secret")
+            st, body = self.req("GET", "/api/notify/settings")
+            self.assertNotIn("sms-secret", body)
+        finally:
+            httpd.shutdown(); httpd.server_close()
+
     def test_03_second_setup_rejected(self):
         st, _ = self.req("POST", "/api/setup", {"username": "x", "password": "12345678"})
         self.assertEqual(st, 409)
