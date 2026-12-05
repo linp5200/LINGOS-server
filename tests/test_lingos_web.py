@@ -364,6 +364,42 @@ class WebTest(unittest.TestCase):
         finally:
             os.environ.pop("LINGOS_FFMPEG", None)
 
+    def test_03j_recording_playback_delete(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        st, body = self.req("POST", "/api/cameras", {
+            "name": "play", "protocol": "rtsp",
+            "url": "rtsp://127.0.0.1:1/no-camera", "snapshot": ""})
+        self.assertEqual(st, 200)
+        did = json.loads(body)["id"]
+        d = self.store.root / "data" / "recordings" / did
+        d.mkdir(parents=True, exist_ok=True)
+        mp4 = b"\x00\x00\x00\x18ftypmp42" + b"x" * 100
+        (d / "clip.mp4").write_bytes(mp4)
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("GET", "/api/cameras/%s/recordings/clip.mp4" % did,
+                         headers={"Cookie": WebTest.cookie})
+            r = conn.getresponse()
+            self.assertEqual(r.status, 200)
+            self.assertEqual(r.read(), mp4)
+            conn.close()
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("GET", "/api/cameras/%s/recordings/clip.mp4" % did,
+                         headers={"Cookie": WebTest.cookie, "Range": "bytes=0-3"})
+            r = conn.getresponse()
+            self.assertEqual(r.status, 206)
+            self.assertEqual(r.read(), mp4[:4])
+            conn.close()
+            st, _ = self.req("DELETE", "/api/cameras/%s/recordings/clip.mp4" % did)
+            self.assertEqual(st, 200)
+            st, _ = self.req("GET", "/api/cameras/%s/recordings/clip.mp4" % did)
+            self.assertEqual(st, 404)
+        finally:
+            import shutil as _sh
+            _sh.rmtree(d, ignore_errors=True)
+            self.req("DELETE", "/api/devices/" + did,
+                     extra_headers={"X-Lingos-Root-Key": getattr(WebTest, "root_key", "")})
+
     def test_03_second_setup_rejected(self):
         st, _ = self.req("POST", "/api/setup", {"username": "x", "password": "12345678"})
         self.assertEqual(st, 409)

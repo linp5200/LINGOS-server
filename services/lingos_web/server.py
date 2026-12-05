@@ -1195,6 +1195,55 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(raw)
             return
+        if path.startswith("/api/cameras/") and "/recordings/" in path:
+            if not self._require("admin"):
+                return
+            rel = path[len("/api/cameras/"):]
+            dev_id, _, name = rel.partition("/recordings/")
+            try:
+                fp = self._camera_recording_path(urllib.parse.unquote(dev_id.strip("/")),
+                                                 urllib.parse.unquote(name.strip("/")))
+            except (ValueError, FileNotFoundError):
+                self._json(404, {"error": "recording not found"})
+                return
+            size = fp.stat().st_size
+            start, end = 0, size - 1
+            rng = self.headers.get("Range", "")
+            m = re.match(r"bytes=(\d*)-(\d*)", rng) if rng else None
+            code = 200
+            if m:
+                try:
+                    if m.group(1):
+                        start = int(m.group(1))
+                    if m.group(2):
+                        end = min(size - 1, int(m.group(2)))
+                    if start > end or start >= size:
+                        raise ValueError
+                    code = 206
+                except ValueError:
+                    self.send_response(416)
+                    self.send_header("Content-Range", "bytes */%d" % size)
+                    self.end_headers()
+                    return
+            length = end - start + 1
+            self.send_response(code)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Length", str(length))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "no-store")
+            if code == 206:
+                self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+            self.end_headers()
+            with open(fp, "rb") as f:
+                f.seek(start)
+                left = length
+                while left > 0:
+                    chunk = f.read(min(65536, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            return
         if path.startswith("/api/cameras/") and path.endswith("/recordings"):
             if not self._require("admin"):
                 return
@@ -2686,6 +2735,20 @@ class Handler(BaseHTTPRequestHandler):
         usr = self._require()
         if not usr:
             return
+        if u.path.startswith("/api/cameras/") and "/recordings/" in u.path:
+            if not self._require("admin"):
+                return
+            rel = u.path[len("/api/cameras/"):]
+            dev_id, _, name = rel.partition("/recordings/")
+            try:
+                fp = self._camera_recording_path(urllib.parse.unquote(dev_id.strip("/")),
+                                                 urllib.parse.unquote(name.strip("/")))
+                fp.unlink()
+            except (ValueError, FileNotFoundError):
+                self._json(404, {"error": "recording not found"})
+                return
+            self._json(200, {"ok": True})
+            return
         if u.path.startswith("/api/scenes/"):
             usr = self._require("admin")
             if not usr:
@@ -3012,6 +3075,17 @@ class Handler(BaseHTTPRequestHandler):
             p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             Handler.recorders[dev_id] = p
             return {"ok": True, "recording": True, "pid": p.pid, "dir": str(out_dir)}
+
+    @staticmethod
+    def _camera_recording_path(dev_id: str, name: str) -> Path:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}\.mp4", name or ""):
+            raise ValueError("invalid recording name")
+        key = dev_id.replace("/", "_")[:96]
+        root = (Handler.store.root / "data" / "recordings" / key).resolve()
+        p = (root / name).resolve()
+        if not str(p).startswith(str(root) + os.sep) or not p.is_file():
+            raise FileNotFoundError(name)
+        return p
 
     @staticmethod
     def _camera_recordings(dev_id: str) -> list:
