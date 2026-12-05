@@ -129,7 +129,12 @@ class WebTest(unittest.TestCase):
         (adir / "1.json").write_text(json.dumps({"title": "测试预警", "ts": 1, "level": "蓝色"}), encoding="utf-8")
         st, body = self.req("GET", "/api/alert/history?limit=5")
         self.assertEqual(st, 200)
-        self.assertEqual(json.loads(body)["alerts"][0]["title"], "测试预警")
+        alert = json.loads(body)["alerts"][0]
+        self.assertEqual(alert["title"], "测试预警")
+        st, _ = self.req("POST", "/api/alert/ack", {"id": alert["id"]})
+        self.assertEqual(st, 200)
+        st, body = self.req("GET", "/api/alert/history?limit=5")
+        self.assertTrue(json.loads(body)["alerts"][0]["acked"])
 
         st, _ = self.req("POST", "/api/notify/settings", {"smtp_pass": "mail-secret"})
         self.assertEqual(st, 200)

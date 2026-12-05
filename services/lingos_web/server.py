@@ -1321,8 +1321,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"config": cfg, "defaults": Handler.ALERT_DEFAULTS})
             else:
                 alerts = self._alert_history(20)
+                unacked = sum(1 for a in alerts if not a.get("acked"))
                 self._json(200, {"config": cfg, "alerts": alerts, "count": len(alerts),
-                                 "engine": "lingos_alertd", "restart_required_for_changes": True})
+                                 "unacked": unacked, "engine": "lingos_alertd",
+                                 "restart_required_for_changes": True})
             return
         if path == "/api/logs":
             if not self._require("admin"):
@@ -1696,6 +1698,19 @@ class Handler(BaseHTTPRequestHandler):
                 results.append({"device_id": a["device_id"], "cmd": a["cmd"], "ok": bool(res.get("ok")), "error": res.get("error", "")})
             self.store.event("scene", f"run {sid} ok={sum(1 for x in results if x['ok'])}/{len(results)}")
             self._json(200, {"ok": all(x["ok"] for x in results), "scene": sid, "results": results})
+            return
+        if path == "/api/alert/ack":
+            usr = self._require("admin")
+            if not usr:
+                return
+            aid = str(body.get("id") or "").strip()
+            if not aid or ".." in aid or aid.startswith("/"):
+                self._json(400, {"error": "invalid alert id"})
+                return
+            acks = self._alert_acks_read()
+            acks[aid] = {"by": usr["username"], "at": int(time.time())}
+            self._alert_acks_write(acks)
+            self._json(200, {"ok": True, "id": aid, "acked": True})
             return
         if path == "/api/alert/config":
             usr = self._require("admin")
@@ -2888,6 +2903,28 @@ class Handler(BaseHTTPRequestHandler):
         return item
 
     @staticmethod
+    def _alert_acks_path() -> Path:
+        return Handler.store.root / "state" / "alert_acks.json"
+
+    @staticmethod
+    def _alert_acks_read() -> dict:
+        p = Handler._alert_acks_path()
+        try:
+            v = json.loads(p.read_text(encoding="utf-8"))
+            return v if isinstance(v, dict) else {}
+        except Exception:
+            return {}
+
+    @staticmethod
+    def _alert_acks_write(acks: dict) -> None:
+        p = Handler._alert_acks_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(acks, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, p)
+
+    @staticmethod
     def _alert_history(limit: int = 50) -> list:
         root = Handler.store.root / "data" / "alerts"
         out = []
@@ -2900,10 +2937,17 @@ class Handler(BaseHTTPRequestHandler):
                 item = json.loads(p.read_text(encoding="utf-8", errors="replace"))
                 if isinstance(item, dict):
                     item.setdefault("ts", item.get("timestamp") or 0)
+                    try:
+                        item["id"] = p.relative_to(root).as_posix()
+                    except Exception:
+                        item["id"] = p.name
                     out.append(item)
             except Exception:
                 continue
         out.sort(key=lambda x: float(x.get("ts") or 0), reverse=True)
+        acks = Handler._alert_acks_read()
+        for it in out:
+            it["acked"] = it.get("id") in acks
         return out[:limit]
 
     ALERT_DEFAULTS = {

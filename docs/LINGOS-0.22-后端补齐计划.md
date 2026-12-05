@@ -15,7 +15,7 @@
 ### P0：用户明确要求且后端未闭环
 
 - [x] 天气：`GET /api/weather`、`POST /api/weather` 城市、10 分钟缓存、超时、失败态（0.22.0）
-- [x] 预警：`GET /api/alert/history`、`/api/alert/config`、`/api/alert/status`，配置写 `system/config/alert.conf`（0.22.3）；数据源健康/确认处置待补
+- [x] 预警：`/api/alert/history|config|status`、`POST /api/alert/ack` 确认（0.22.4）；数据源健康/外部处置待补
 - [x] 通知：`smtp_pass` 保存修复、邮件测试保留、SMS 仍 501（0.22.0）
 - [x] MQTT：订阅 `<prefix>/<device_id>/state` 并合并状态回写（0.22.1）；连接健康/重连状态未做
 - [x] 摄像头 snapshot 代理（0.22.2）
@@ -58,11 +58,12 @@
 - SMTP 密码保存
 - MQTT state 订阅与状态合并
 - 摄像头 snapshot 代理
+- 告警确认 ack
 
 ## 仍未完成
 
 - 天气多数据源/重试/前端
-- 告警数据源健康、确认/处置
+- 告警数据源健康、外部处置
 - MQTT 状态订阅
 - 摄像头预览
 - 场景定时/触发器（手动执行已完成）
