@@ -831,7 +831,11 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if method == "POST" and path.startswith("/api/devices/") and path.endswith("/command"):
             return False
-        if path.startswith("/api/mcp/"):
+        if method == "GET" and path in ("/api/mcp/health", "/api/mcp/devices",
+                                        "/api/mcp/security", "/api/mcp/events",
+                                        "/api/mcp/c_status", "/api/mcp/c_events"):
+            return False
+        if method == "POST" and path in ("/api/mcp/device_request",):
             return False
         if path == "/api/token/refresh":
             # A device token may present itself for refresh only with a human
