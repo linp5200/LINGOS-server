@@ -231,6 +231,33 @@ class WebTest(unittest.TestCase):
         self.assertGreaterEqual(d["system"]["processes"], 1)
         self.assertIn("memory", d["system"])
 
+    def test_03f_rtsp_snapshot_via_ffmpeg(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        img = Path(self.tmp) / "fake.jpg"
+        img.write_bytes(b"\xff\xd8\xff\xe0JPEG")
+        fake = Path(self.tmp) / "fake-ffmpeg"
+        fake.write_text("#!/bin/sh\nfor last in \"$@\"; do :; done\ncp \"%s\" \"$last\"\n" % img, encoding="utf-8")
+        fake.chmod(0o755)
+        os.environ["LINGOS_FFMPEG"] = str(fake)
+        try:
+            st, body = self.req("POST", "/api/cameras", {
+                "name": "rtsp", "protocol": "rtsp",
+                "url": "rtsp://127.0.0.1:1/no-camera", "snapshot": ""})
+            self.assertEqual(st, 200)
+            did = json.loads(body)["id"]
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=8)
+            conn.request("GET", "/api/cameras/%s/snapshot" % did,
+                         headers={"Cookie": WebTest.cookie})
+            r = conn.getresponse()
+            self.assertEqual(r.status, 200)
+            self.assertEqual(r.getheader("Content-Type"), "image/jpeg")
+            self.assertTrue(r.read().startswith(b"\xff\xd8"))
+            conn.close()
+            self.req("DELETE", "/api/devices/" + did,
+                     extra_headers={"X-Lingos-Root-Key": getattr(WebTest, "root_key", "")})
+        finally:
+            os.environ.pop("LINGOS_FFMPEG", None)
+
     def test_03_second_setup_rejected(self):
         st, _ = self.req("POST", "/api/setup", {"username": "x", "password": "12345678"})
         self.assertEqual(st, 409)

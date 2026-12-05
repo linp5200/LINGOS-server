@@ -19,7 +19,7 @@
 - [x] 通知：`smtp_pass` 保存修复、邮件测试保留、SMS 仍 501（0.22.0）
 - [x] MQTT：订阅 `<prefix>/<device_id>/state` 并合并状态回写（0.22.1）；连接健康/重连状态未做
 - [x] 摄像头 snapshot 代理（0.22.2）
-- [x] 摄像头：`/api/cameras/<id>/snapshot` 服务端抓取 JPEG/PNG（0.22.2）；RTSP 转码/录制未做
+- [x] 摄像头：`/api/cameras/<id>/snapshot` 抓 snapshot URL；无 snapshot 时用 ffmpeg 抓 RTSP/RTMP 单帧（0.22.7）；录制/连续转码未做
 - [x] 场景：CRUD + 手动执行（0.22.3）；`schedule` every_seconds / daily HH:MM 后台 30s 调度（0.22.5）；外部触发器未做
 - [x] 实时诊断：`GET /api/logs`、`GET /api/diagnostics`（0.22.3）
 
@@ -61,6 +61,7 @@
 - 告警确认 ack
 - 告警源健康日志读取
 - 场景定时调度
+- RTSP 单帧抓取
 
 ## 仍未完成
 

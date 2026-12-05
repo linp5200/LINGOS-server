@@ -2845,6 +2845,33 @@ class Handler(BaseHTTPRequestHandler):
             return 404, b"", "application/json"
         state = dev.get("state") or {}
         url = str(state.get("snapshot") or "").strip()
+        stream = str(state.get("stream") or "").strip()
+        if not url and stream.lower().startswith(("rtsp://", "rtmp://")):
+            # Browsers cannot play RTSP.  Capture one frame with ffmpeg when
+            # available; this is a snapshot contract, not a video transcode.
+            exe = os.environ.get("LINGOS_FFMPEG", "ffmpeg")
+            if not shutil.which(exe):
+                return 501, json.dumps({"error": "camera needs snapshot URL or ffmpeg"}).encode(), "application/json"
+            fd, tmp = tempfile.mkstemp(prefix="lingos-cam-", suffix=".jpg")
+            os.close(fd)
+            try:
+                cmd = [exe, "-hide_banner", "-loglevel", "error", "-y"]
+                if stream.lower().startswith("rtsp://"):
+                    cmd += ["-rtsp_transport", "tcp"]
+                cmd += ["-i", stream, "-frames:v", "1", "-q:v", "2", tmp]
+                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=12, check=False)
+                raw = Path(tmp).read_bytes() if Path(tmp).is_file() else b""
+                if raw and raw.startswith(b"\xff\xd8"):
+                    return 200, raw, "image/jpeg"
+                return 502, json.dumps({"error": "rtsp snapshot failed"}).encode(), "application/json"
+            except Exception as exc:
+                return 502, json.dumps({"error": "rtsp snapshot unavailable", "detail": str(exc)[:120]}).encode(), "application/json"
+            finally:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
         if not url:
             return 501, json.dumps({"error": "camera has no snapshot URL"}).encode(), "application/json"
         if not (url.startswith("http://") or url.startswith("https://")):
