@@ -44,7 +44,6 @@ case "${1:-status}" in
     ;;
   urls|url)
     echo "新版 Web:   http://127.0.0.1:8083/"
-    echo "旧版控制台: http://127.0.0.1:8083/legacy"
     echo "MCP 确认:   http://127.0.0.1:8083/mcp.html"
     [ -f "$ROOT/run/setup_code" ] && echo "首次配置码: $ROOT/run/setup_code"
     [ -f "$ROOT/run/tls.crt" ] && echo "LAN HTTPS:  https://127.0.0.1:8083/（自签证书）"

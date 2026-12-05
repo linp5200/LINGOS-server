@@ -640,6 +640,13 @@ class Handler(BaseHTTPRequestHandler):
     pair_fails: dict = {}
 
     # ---- helpers ----
+    def _redirect(self, location: str) -> None:
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
     def _json(self, code: int, obj, cookie: str = "") -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
@@ -2827,8 +2834,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
             return
         if path == "/legacy":
-            path = "/index.html"
-        elif path in ("/", "/next"):
+            # The old console has been removed; keep old bookmarks useful.
+            self._redirect("/")
+            return
+        if path in ("/", "/next"):
             path = "/app.html"
         rel = path.lstrip("/")
         if ".." in Path(rel).parts:

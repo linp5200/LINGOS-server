@@ -347,7 +347,7 @@ fi
 echo "=========================================="
 echo "✅ 安装完成: $TARGET"
 echo "   启动: cd '$TARGET' && ./start.sh"
-echo "   Web UI: http://<host>:8083/  （旧版控制台 /legacy）"
+echo "   Web UI: http://<host>:8083/"
 echo "   依赖自检: ./check_deps.sh --install"
 echo "=========================================="
 EOF
@@ -396,7 +396,7 @@ LING OS sysbin 包（系统二进制 + Python 脚本 + Web UI + 部署脚本）
 一键部署：bash install.sh /LINGOS      （或 bash deploy_*.sh）
 日常启停：bash lingos.sh start|stop|restart|status|log
 依赖自检：bash check_deps.sh --install
-Web UI：  http://<host>:8083/  （旧版 /legacy）
+Web UI：  http://<host>:8083/
 EOF
 ( cd "$OUT" && tar czf "$SYS_PKG.tar.gz" "$SYS_PKG" && rm -rf "$SYS_PKG" )
 echo "✅ sysbin 包: $OUT/$SYS_PKG.tar.gz"

@@ -4,7 +4,7 @@
 
 - 最终测试版本：`0.21.11` / `df80600` / tag `v0.21.11`
 - 默认前端：`/`（`webdesk/app.html`）
-- 旧版控制台：`/legacy`
+- 旧版控制台：已删除；`/legacy` 仅做 302 跳回 `/`
 - DSH：固定 0.2.1-alpha.1，LING OS 只改自有适配层
 - Web 端口：8083
 - 局域网：`LINGOS_WEB_LAN=1` 时强制 HTTPS；无证书自动生成 `run/tls.crt` / `run/tls.key`（key 0600）
@@ -66,7 +66,7 @@ cd /LINGOS
 注意：
 
 - 0.20.8 起 `LINGOS_WEB_LAN=1` 默认 HTTPS；旧版客户端证书/URL 可能不兼容
-- 0.19.2 的 setup 使用 6 位 pair code，0.20+ 使用 8 位 setup code，回滚需同时回退前端或走 `/legacy`
+- 0.19.2 的 setup 使用 6 位 pair code，0.20+ 使用 8 位 setup code，回滚需同时回退前端；`/legacy` 不再提供旧控制台
 - 0.21.x 的 24h token 回滚到旧版不会自动延长；已配对设备需重新配对
 - 不要把 `etc/ai.env` 或 `run/tls.key` 提交到仓库或公网
 

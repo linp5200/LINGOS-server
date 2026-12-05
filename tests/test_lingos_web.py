@@ -61,6 +61,11 @@ class WebTest(unittest.TestCase):
         st, body = self.req("GET", "/api/health")
         self.assertEqual(st, 200)
         self.assertTrue(json.loads(body)["ok"])
+        # Old console is gone; bookmarks land on the new default.
+        st, _ = self.req("GET", "/legacy")
+        self.assertEqual(st, 302)
+        st, _ = self.req("GET", "/index.html")
+        self.assertEqual(st, 404)
 
     def test_01b_setup_requires_code(self):
         st, body = self.req("POST", "/api/setup", {"username": "admin", "password": "testpass123"})

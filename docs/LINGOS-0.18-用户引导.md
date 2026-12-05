@@ -18,7 +18,7 @@ cd /LINGOS && ./start.sh
 ## 第一次看到什么
 
 1. 终端显示 LING OS 启动日志。
-2. Web UI：`http://<本机IP>:8083/`（新版；旧版 `:8083/legacy`）
+2. Web UI：`http://<本机IP>:8083/`
 3. 首次登录按页面提示创建管理员。
 4. AI 引擎默认 DSH；如果 DSH 未配置，页面会显示 `ai.ready=false`，不会伪造 AI 回答。
 
@@ -83,7 +83,7 @@ cd /LINGOS
 
 ```text
 新版 Web:  http://<本机IP>:8083/
-旧版控制台: http://<本机IP>:8083/legacy
+旧版控制台已删除；旧网址 /legacy 会跳回 /
 MCP 确认:  http://<本机IP>:8083/mcp.html
 ```
 
