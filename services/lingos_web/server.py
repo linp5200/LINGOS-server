@@ -2354,6 +2354,23 @@ class Handler(BaseHTTPRequestHandler):
             detail = "发现 %d 个 ONVIF 设备" % len(found) if found else "没有设备回应（网络/组播/设备都要开）"
             self._json(200, {"devices": found, "count": len(found), "detail": detail})
             return
+        if path.startswith("/api/cameras/") and path.endswith("/recordings/cleanup"):
+            usr = self._require("admin")
+            if not usr:
+                return
+            dev_id = urllib.parse.unquote(path[len("/api/cameras/"):-len("/recordings/cleanup")].strip("/"))
+            try:
+                keep = int(body.get("keep_days") or 7)
+            except (TypeError, ValueError):
+                self._json(400, {"error": "keep_days must be integer"})
+                return
+            if keep < 1 or keep > 365:
+                self._json(400, {"error": "keep_days must be 1..365"})
+                return
+            result = self._camera_recordings_cleanup(dev_id, keep)
+            self.store.event("camera", f"cleanup {dev_id[:80]} keep={keep} removed={len(result['removed'])}")
+            self._json(200, {"ok": True, "keep_days": keep, **result})
+            return
         if path.startswith("/api/cameras/") and path.endswith("/record"):
             usr = self._require("admin")
             if not usr:
@@ -3075,6 +3092,24 @@ class Handler(BaseHTTPRequestHandler):
             p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             Handler.recorders[dev_id] = p
             return {"ok": True, "recording": True, "pid": p.pid, "dir": str(out_dir)}
+
+    @staticmethod
+    def _camera_recordings_cleanup(dev_id: str, keep_days: int) -> dict:
+        key = dev_id.replace("/", "_")[:96]
+        root = Handler.store.root / "data" / "recordings" / key
+        cutoff = time.time() - max(1, min(int(keep_days), 365)) * 86400
+        removed, kept = [], 0
+        if root.is_dir():
+            for f in root.glob("*.mp4"):
+                try:
+                    if f.stat().st_mtime < cutoff:
+                        f.unlink()
+                        removed.append(f.name)
+                    else:
+                        kept += 1
+                except OSError:
+                    pass
+        return {"removed": removed, "kept": kept}
 
     @staticmethod
     def _camera_recording_path(dev_id: str, name: str) -> Path:

@@ -19,7 +19,7 @@
 - [x] 通知：`smtp_pass` 保存、邮件测试、SMS webhook/generic 通用 POST（0.22.8）；具体服务商模板未接入
 - [x] MQTT：订阅 `<prefix>/<device_id>/state` 并合并状态回写（0.22.1）；连接健康/重连状态未做
 - [x] 摄像头 snapshot 代理（0.22.2）
-- [x] 摄像头：snapshot（0.22.2/0.22.7）、RTSP 分段录制（0.22.11）、MJPEG（0.22.12）、录制回放/Range/删除（0.22.13）
+- [x] 摄像头：snapshot、RTSP 录制（0.22.11）、MJPEG（0.22.12）、回放/Range/删除（0.22.13）、按天数清理（0.22.14）
 - [x] 场景：CRUD + 手动执行（0.22.3）；`schedule` every_seconds / daily HH:MM 后台 30s 调度（0.22.5）；外部触发器未做
 - [x] 实时诊断：`GET /api/logs`、`GET /api/diagnostics`（0.22.3）
 
@@ -65,6 +65,7 @@
 - RTSP 分段录制
 - MJPEG 实时流
 - 录制回放/删除
+- 录制手动清理
 - 场景定时调度
 - RTSP 单帧抓取
 - SMS 通用 webhook

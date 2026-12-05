@@ -400,6 +400,32 @@ class WebTest(unittest.TestCase):
             self.req("DELETE", "/api/devices/" + did,
                      extra_headers={"X-Lingos-Root-Key": getattr(WebTest, "root_key", "")})
 
+    def test_03k_recording_cleanup(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        st, body = self.req("POST", "/api/cameras", {
+            "name": "clean", "protocol": "rtsp",
+            "url": "rtsp://127.0.0.1:1/no-camera", "snapshot": ""})
+        self.assertEqual(st, 200)
+        did = json.loads(body)["id"]
+        d = self.store.root / "data" / "recordings" / did
+        d.mkdir(parents=True, exist_ok=True)
+        old = d / "old.mp4"; new = d / "new.mp4"
+        old.write_bytes(b"old"); new.write_bytes(b"new")
+        old_time = _t.time() - 10 * 86400
+        os.utime(old, (old_time, old_time))
+        try:
+            st, body = self.req("POST", "/api/cameras/%s/recordings/cleanup" % did, {"keep_days": 7})
+            self.assertEqual(st, 200)
+            out = json.loads(body)
+            self.assertIn("old.mp4", out["removed"])
+            self.assertFalse(old.exists())
+            self.assertTrue(new.exists())
+        finally:
+            import shutil as _sh
+            _sh.rmtree(d, ignore_errors=True)
+            self.req("DELETE", "/api/devices/" + did,
+                     extra_headers={"X-Lingos-Root-Key": getattr(WebTest, "root_key", "")})
+
     def test_03_second_setup_rejected(self):
         st, _ = self.req("POST", "/api/setup", {"username": "x", "password": "12345678"})
         self.assertEqual(st, 409)
