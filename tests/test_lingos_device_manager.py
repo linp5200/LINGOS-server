@@ -43,6 +43,15 @@ class ManagerWriteTest(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertFalse(res["changed"])
 
+    def test_mqtt_state_merges_without_command(self):
+        store = FakeStore({"id": "mqtt.light", "type": "light", "protocol": "mqtt",
+                           "state": {"on": False, "room": "客厅"}})
+        adapter = mod.MqttAdapter(store)
+        self.assertTrue(adapter._apply_state("mqtt.light", {"on": True, "brightness": 40}))
+        self.assertTrue(store.dev["state"]["on"])
+        self.assertEqual(store.dev["state"]["brightness"], 40)
+        self.assertEqual(store.dev["state"]["room"], "客厅")
+
     def test_ha_adapter_command_maps_service(self):
         calls = []
         class Store(FakeStore):

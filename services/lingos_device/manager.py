@@ -15,6 +15,8 @@ from __future__ import annotations
 import json
 import hashlib
 import ssl
+import threading
+import time
 import urllib.request
 from typing import Any
 
@@ -143,6 +145,11 @@ class HomeAssistantAdapter(BaseAdapter):
 class MqttAdapter(BaseAdapter):
     protocol = "mqtt"
 
+    def __init__(self, store):
+        super().__init__(store)
+        self._client = None
+        self._lock = threading.Lock()
+
     def _cfg(self):
         return {
             "host": self.store.setting_get("mqtt_host", "") or "",
@@ -151,6 +158,81 @@ class MqttAdapter(BaseAdapter):
             "password": self.store.setting_get("mqtt_pass", "") or "",
             "prefix": self.store.setting_get("mqtt_prefix", "lingos") or "lingos",
         }
+
+    def start(self) -> None:
+        """Subscribe to `<prefix>/<device_id>/state` and merge state back.
+
+        The previous adapter only published commands, so a broker-side state
+        change never reached the Web UI.  This is best-effort: no host, no
+        paho, or a network failure leaves command publishing intact.
+        """
+        cfg = self._cfg()
+        if not cfg["host"]:
+            return
+        with self._lock:
+            if self._client is not None:
+                return
+            try:
+                import paho.mqtt.client as mqtt
+            except Exception:
+                return
+            c = mqtt.Client()
+            if cfg["user"]:
+                c.username_pw_set(cfg["user"], cfg["password"])
+            c.on_connect = self._on_connect
+            c.on_message = self._on_message
+            try:
+                c.connect_async(cfg["host"], cfg["port"], keepalive=30)
+                c.loop_start()
+                self._client = c
+            except Exception:
+                try:
+                    c.loop_stop()
+                except Exception:
+                    pass
+
+    def stop(self) -> None:
+        with self._lock:
+            c, self._client = self._client, None
+        if c is not None:
+            try:
+                c.loop_stop()
+                c.disconnect()
+            except Exception:
+                pass
+
+    def _on_connect(self, client, userdata, flags, rc):
+        if rc != 0:
+            return
+        cfg = self._cfg()
+        try:
+            client.subscribe(f"{cfg['prefix']}/+/state", qos=0)
+        except Exception:
+            pass
+
+    def _apply_state(self, device_id: str, state: dict) -> bool:
+        if not device_id or not isinstance(state, dict):
+            return False
+        dev = self.store.get_device(device_id)
+        if not dev:
+            return False
+        merged = dict(dev.get("state") or {})
+        merged.update(state)
+        self.store.update_device_state(device_id, merged)
+        self.store.event("device", f"mqtt state {device_id}")
+        return True
+
+    def _on_message(self, client, userdata, msg):
+        try:
+            parts = str(msg.topic or "").split("/")
+            if len(parts) < 3 or parts[-1] != "state":
+                return
+            device_id = parts[-2]
+            payload = json.loads((msg.payload or b"{}").decode("utf-8", "replace"))
+            if isinstance(payload, dict):
+                self._apply_state(device_id, payload)
+        except Exception:
+            pass
 
     def status(self) -> dict:
         try:
@@ -234,6 +316,10 @@ class DeviceManager:
             "mqtt": MqttAdapter(store),
             "miio": MiioAdapter(store),
         }
+        try:
+            self.adapters["mqtt"].start()
+        except Exception:
+            pass
 
     def list(self):
         return self.store.devices()

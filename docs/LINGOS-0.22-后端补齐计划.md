@@ -17,7 +17,7 @@
 - [x] 天气：`GET /api/weather`、`POST /api/weather` 城市、10 分钟缓存、超时、失败态（0.22.0）
 - [x] 预警历史：`GET /api/alert/history` 读 C 写入的 data/alerts JSON（0.22.0）；状态/配置读取待补
 - [x] 通知：`smtp_pass` 保存修复、邮件测试保留、SMS 仍 501（0.22.0）
-- [ ] MQTT：订阅主题并把状态回写设备，不只 publish
+- [x] MQTT：订阅 `<prefix>/<device_id>/state` 并合并状态回写（0.22.1）；连接健康/重连状态未做
 - [ ] 摄像头：snapshot/预览后端，不能只返回 RTSP URL
 - [ ] 场景/自动化：规则存储、执行器、执行结果
 - [x] 实时诊断：`GET /api/logs` 列表/尾部（0.22.0）；进程/服务诊断待补
@@ -55,6 +55,7 @@
 - 告警历史读取（admin）
 - 日志尾部/列表（admin）
 - SMTP 密码保存
+- MQTT state 订阅与状态合并
 
 ## 仍未完成
 
