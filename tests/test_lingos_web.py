@@ -429,6 +429,18 @@ class WebTest(unittest.TestCase):
             self.req("DELETE", "/api/devices/" + did,
                      extra_headers={"X-Lingos-Root-Key": getattr(WebTest, "root_key", "")})
 
+    def test_03l_scene_missing_device_is_error_not_crash(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        self.store.root.joinpath("state").mkdir(parents=True, exist_ok=True)
+        self.store.root.joinpath("state", "scenes.json").write_text(json.dumps([{
+            "id": "scene.stale", "name": "stale",
+            "actions": [{"device_id": "missing.device", "cmd": "on"}]}]), encoding="utf-8")
+        st, body = self.req("POST", "/api/scenes/scene.stale/run", {})
+        self.assertEqual(st, 200)
+        out = json.loads(body)
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["results"][0]["error"], "device unavailable")
+
     def test_03_second_setup_rejected(self):
         st, _ = self.req("POST", "/api/setup", {"username": "x", "password": "12345678"})
         self.assertEqual(st, 409)

@@ -3515,6 +3515,8 @@ class Handler(BaseHTTPRequestHandler):
                 res = Handler.manager.command(a["device_id"], a["cmd"], a.get("args") or {})
             except Exception as exc:
                 res = {"ok": False, "error": str(exc)}
+            if not isinstance(res, dict):
+                res = {"ok": False, "error": "device unavailable"}
             results.append({"device_id": a["device_id"], "cmd": a["cmd"],
                             "ok": bool(res.get("ok")), "error": res.get("error", "")})
         return {"ok": all(x["ok"] for x in results), "scene": scene.get("id"), "results": results}
