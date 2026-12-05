@@ -833,6 +833,14 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if path.startswith("/api/mcp/"):
             return False
+        if path == "/api/token/refresh":
+            # A device token may present itself for refresh only with a human
+            # admin session or a root key; otherwise it is still blocked.
+            if self._root_ok():
+                return False
+            u = self.store.session_user(self._cookie())
+            if u and u["role"] == "admin":
+                return False
         return True
 
     def _limited_device_token(self) -> bool:
@@ -952,6 +960,9 @@ class Handler(BaseHTTPRequestHandler):
         q = urllib.parse.parse_qs(u.query)
         if path.startswith("/api/") and not self._host_ok():
             self._json(403, {"error": "bad host"})
+            return
+        if self._bearer_forbidden(path, "GET"):
+            self._json(403, {"error": "bearer token cannot use this endpoint", "code": "scope_denied"})
             return
         if path == "/api/health":
             self._json(200, {
@@ -1473,6 +1484,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/api/") and not self._host_ok():
             self._json(403, {"error": "bad host"})
+            return
+        if self._bearer_forbidden(path, "POST"):
+            self._json(403, {"error": "bearer token cannot use this endpoint", "code": "scope_denied"})
             return
         body = {} if path == "/api/restore" else self._read_json()
         if not isinstance(body, dict):
@@ -2410,6 +2424,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._origin_ok():
             self._json(403, {"error": "bad origin"})
+            return
+        if self._bearer_forbidden(u.path, "DELETE"):
+            self._json(403, {"error": "bearer token cannot use this endpoint", "code": "scope_denied"})
             return
         usr = self._require()
         if not usr:

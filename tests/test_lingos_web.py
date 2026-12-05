@@ -514,7 +514,7 @@ class WebTest(unittest.TestCase):
         self.assertEqual(st, 200)
         WebTest.cookie = ""
         st, _ = self.req("GET", "/api/users", extra_headers={"Authorization": "Bearer " + tok})
-        self.assertEqual(st, 401)
+        self.assertEqual(st, 403)
 
 
     def test_17_host_guard_and_refresh(self):
@@ -535,9 +535,9 @@ class WebTest(unittest.TestCase):
         self.assertNotEqual(old, new)
         WebTest.cookie = ""
         st, _ = self.req("GET", "/api/users", extra_headers={"Authorization": "Bearer " + old})
-        self.assertEqual(st, 401)
+        self.assertEqual(st, 403)
         st, _ = self.req("GET", "/api/users", extra_headers={"Authorization": "Bearer " + new})
-        self.assertEqual(st, 200)
+        self.assertEqual(st, 403)
 
 
     def test_18_plugin_import(self):
