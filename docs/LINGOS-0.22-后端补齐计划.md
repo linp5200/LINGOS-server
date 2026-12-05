@@ -15,13 +15,13 @@
 ### P0：用户明确要求且后端未闭环
 
 - [x] 天气：`GET /api/weather`、`POST /api/weather` 城市、10 分钟缓存、超时、失败态（0.22.0）
-- [x] 预警历史：`GET /api/alert/history` 读 C 写入的 data/alerts JSON（0.22.0）；状态/配置读取待补
+- [x] 预警：`GET /api/alert/history`、`/api/alert/config`、`/api/alert/status`，配置写 `system/config/alert.conf`（0.22.3）；数据源健康/确认处置待补
 - [x] 通知：`smtp_pass` 保存修复、邮件测试保留、SMS 仍 501（0.22.0）
 - [x] MQTT：订阅 `<prefix>/<device_id>/state` 并合并状态回写（0.22.1）；连接健康/重连状态未做
 - [x] 摄像头 snapshot 代理（0.22.2）
 - [x] 摄像头：`/api/cameras/<id>/snapshot` 服务端抓取 JPEG/PNG（0.22.2）；RTSP 转码/录制未做
-- [ ] 场景/自动化：规则存储、执行器、执行结果
-- [x] 实时诊断：`GET /api/logs` 列表/尾部（0.22.0）；进程/服务诊断待补
+- [x] 场景：`GET/POST/DELETE /api/scenes`、`POST /api/scenes/<id>/run`，动作串行执行（0.22.3）；定时/触发器未做
+- [x] 实时诊断：`GET /api/logs`、`GET /api/diagnostics`（0.22.3）
 
 ### P1：后端已具备，等待前端或真实设备
 
@@ -62,8 +62,8 @@
 ## 仍未完成
 
 - 天气多数据源/重试/前端
-- 告警配置写入、数据源健康、确认/处置
+- 告警数据源健康、确认/处置
 - MQTT 状态订阅
 - 摄像头预览
-- 场景/自动化
-- 进程/服务诊断
+- 场景定时/触发器（手动执行已完成）
+- 进程/服务诊断（基础版已完成）

@@ -1298,6 +1298,32 @@ class Handler(BaseHTTPRequestHandler):
             alerts = self._alert_history(limit)
             self._json(200, {"alerts": alerts, "count": len(alerts)})
             return
+        if path == "/api/scenes":
+            if not self._require("admin"):
+                return
+            self._json(200, {"scenes": self._scenes_read()})
+            return
+        if path == "/api/diagnostics":
+            if not self._require("admin"):
+                return
+            gw = getattr(self, "dsh_gateway", None)
+            self._json(200, {
+                "system": self._diagnostics(),
+                "c_bridge": self.c_bridge.health(),
+                "dsh": gw.health() if gw is not None else {"state": "not-installed"},
+            })
+            return
+        if path in ("/api/alert/config", "/api/alert/status"):
+            if not self._require("admin"):
+                return
+            cfg = self._alert_config_read()
+            if path == "/api/alert/config":
+                self._json(200, {"config": cfg, "defaults": Handler.ALERT_DEFAULTS})
+            else:
+                alerts = self._alert_history(20)
+                self._json(200, {"config": cfg, "alerts": alerts, "count": len(alerts),
+                                 "engine": "lingos_alertd", "restart_required_for_changes": True})
+            return
         if path == "/api/logs":
             if not self._require("admin"):
                 return
@@ -1629,6 +1655,59 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.store.event("ai", "model credentials configured")
             self._json(200, {"ok": True, "model_configured": True})
+            return
+        if path == "/api/scenes":
+            usr = self._require("admin")
+            if not usr:
+                return
+            items = self._scenes_read()
+            sid = str(body.get("id") or "").strip()
+            existing = next((x for x in items if x.get("id") == sid), None)
+            if sid and not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", sid):
+                self._json(400, {"error": "invalid scene id"})
+                return
+            try:
+                data = self._scene_normalize(body, existing)
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+                return
+            if existing:
+                existing.update(data)
+                item = existing
+            else:
+                sid = sid or ("scene." + secrets.token_hex(4))
+                item = {"id": sid, **data}
+                items.append(item)
+            self._scenes_write(items)
+            self._json(200, {"ok": True, "scene": item})
+            return
+        if path.startswith("/api/scenes/") and path.endswith("/run"):
+            usr = self._require("admin")
+            if not usr:
+                return
+            sid = urllib.parse.unquote(path[len("/api/scenes/"):-len("/run")].strip("/"))
+            scene = next((x for x in self._scenes_read() if x.get("id") == sid), None)
+            if not scene:
+                self._json(404, {"error": "scene not found"})
+                return
+            results = []
+            for a in scene.get("actions") or []:
+                res = self.manager.command(a["device_id"], a["cmd"], a.get("args") or {})
+                results.append({"device_id": a["device_id"], "cmd": a["cmd"], "ok": bool(res.get("ok")), "error": res.get("error", "")})
+            self.store.event("scene", f"run {sid} ok={sum(1 for x in results if x['ok'])}/{len(results)}")
+            self._json(200, {"ok": all(x["ok"] for x in results), "scene": sid, "results": results})
+            return
+        if path == "/api/alert/config":
+            usr = self._require("admin")
+            if not usr:
+                return
+            try:
+                merged = self._alert_config_write(body or {})
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+                return
+            self.store.event("alert", "config updated by " + usr["username"])
+            self._json(200, {"ok": True, "config": merged, "restart_required": True})
             return
         if path == "/api/weather":
             usr = self._require("admin")
@@ -2512,6 +2591,19 @@ class Handler(BaseHTTPRequestHandler):
         usr = self._require()
         if not usr:
             return
+        if u.path.startswith("/api/scenes/"):
+            usr = self._require("admin")
+            if not usr:
+                return
+            sid = urllib.parse.unquote(u.path[len("/api/scenes/"):].strip("/"))
+            items = self._scenes_read()
+            left = [x for x in items if x.get("id") != sid]
+            if len(left) == len(items):
+                self._json(404, {"error": "scene not found"})
+                return
+            self._scenes_write(left)
+            self._json(200, {"ok": True})
+            return
         if u.path == "/api/fs":
             rel = (urllib.parse.parse_qs(u.query).get("path") or [""])[0]
             if not rel:
@@ -2813,6 +2905,169 @@ class Handler(BaseHTTPRequestHandler):
                 continue
         out.sort(key=lambda x: float(x.get("ts") or 0), reverse=True)
         return out[:limit]
+
+    ALERT_DEFAULTS = {
+        "base_interval": 3600, "exception_interval": 600, "realtime_interval": 2,
+        "earthquake_realtime_interval": 1, "typhoon_distance_threshold": 500,
+        "typhoon_level_threshold": 4, "earthquake_magnitude_threshold": 4.5,
+        "rainfall_threshold": 50.0, "max_restart_attempts": 3,
+        "restart_window_seconds": 60, "fallback_to_offline": 1,
+        "enable_core_dump": 0, "city": "Beijing", "mqtt_enabled": 0,
+        "sound_enabled": 1, "cpu_threshold": 80, "memory_threshold": 85,
+        "disk_threshold": 90, "login_fail_threshold": 5,
+    }
+
+    @staticmethod
+    def _alert_config_read() -> dict:
+        out = dict(Handler.ALERT_DEFAULTS)
+        p = Handler.store.root / "system" / "config" / "alert.conf"
+        if not p.is_file():
+            return out
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            if k not in out:
+                continue
+            if k == "city":
+                out[k] = v.strip()[:64]
+            else:
+                try:
+                    out[k] = float(v) if "." in v else int(v)
+                except ValueError:
+                    pass
+        return out
+
+    @staticmethod
+    def _alert_config_write(values: dict) -> dict:
+        merged = Handler._alert_config_read()
+        for k, v in (values or {}).items():
+            if k not in Handler.ALERT_DEFAULTS:
+                continue
+            if k == "city":
+                v = str(v).strip()
+                if not v or len(v) > 64 or any(ord(c) < 32 for c in v):
+                    raise ValueError("invalid city")
+            elif isinstance(Handler.ALERT_DEFAULTS[k], int):
+                try:
+                    v = int(v)
+                except (TypeError, ValueError):
+                    raise ValueError("invalid integer: " + k)
+            else:
+                try:
+                    v = float(v)
+                except (TypeError, ValueError):
+                    raise ValueError("invalid number: " + k)
+            merged[k] = v
+        ranges = {
+            "base_interval": (1, 86400), "exception_interval": (1, 86400),
+            "realtime_interval": (1, 60), "earthquake_realtime_interval": (1, 60),
+            "typhoon_distance_threshold": (10, 5000), "typhoon_level_threshold": (1, 5),
+            "earthquake_magnitude_threshold": (0.5, 10.0), "rainfall_threshold": (1.0, 1000.0),
+            "max_restart_attempts": (1, 20), "restart_window_seconds": (10, 3600),
+            "fallback_to_offline": (0, 1), "enable_core_dump": (0, 1),
+            "mqtt_enabled": (0, 1), "sound_enabled": (0, 1),
+            "cpu_threshold": (10, 100), "memory_threshold": (10, 100),
+            "disk_threshold": (10, 100), "login_fail_threshold": (1, 100),
+        }
+        for k, (lo, hi) in ranges.items():
+            if k in merged and not (lo <= merged[k] <= hi):
+                raise ValueError("out of range: " + k)
+        if len(str(merged.get("city") or "")) > 64:
+            raise ValueError("city too long")
+        p = Handler.store.root / "system" / "config" / "alert.conf"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("# LING OS Alert Configuration\n")
+            for k, v in merged.items():
+                f.write(f"{k}={v}\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+        return merged
+
+    @staticmethod
+    def _scenes_path() -> Path:
+        return Handler.store.root / "state" / "scenes.json"
+
+    @staticmethod
+    def _scenes_read() -> list:
+        p = Handler._scenes_path()
+        if not p.is_file():
+            return []
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
+
+    @staticmethod
+    def _scenes_write(items: list) -> None:
+        p = Handler._scenes_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, p)
+
+    def _scene_normalize(self, body: dict, existing: dict | None = None) -> dict:
+        name = str(body.get("name") or (existing or {}).get("name") or "").strip()
+        if not name or len(name) > 64:
+            raise ValueError("scene name required (<=64)")
+        actions = body.get("actions")
+        if actions is None:
+            actions = (existing or {}).get("actions") or []
+        if not isinstance(actions, list) or not actions or len(actions) > 32:
+            raise ValueError("actions must be 1..32")
+        clean = []
+        for a in actions:
+            if not isinstance(a, dict):
+                raise ValueError("invalid action")
+            did = str(a.get("device_id") or "").strip()
+            cmd = str(a.get("cmd") or "").strip()
+            if not did or not cmd or len(cmd) > 64:
+                raise ValueError("action needs device_id/cmd")
+            if not self.store.get_device(did):
+                raise ValueError("device not found: " + did[:64])
+            args = a.get("args") if isinstance(a.get("args"), dict) else {}
+            clean.append({"device_id": did[:128], "cmd": cmd[:64], "args": args})
+        return {"name": name, "actions": clean}
+
+    @staticmethod
+    def _diagnostics() -> dict:
+        out = {"uptime_s": 0, "load": [], "memory": {}, "disk": {}, "processes": 0}
+        try:
+            out["uptime_s"] = int(float((Path("/proc/uptime").read_text()).split()[0]))
+        except Exception:
+            pass
+        try:
+            out["load"] = [float(x) for x in Path("/proc/loadavg").read_text().split()[:3]]
+        except Exception:
+            pass
+        try:
+            mem = {}
+            for line in Path("/proc/meminfo").read_text().splitlines():
+                k, v = line.split(":", 1)
+                mem[k] = int(v.strip().split()[0]) * 1024
+            total, avail = mem.get("MemTotal", 0), mem.get("MemAvailable", 0)
+            out["memory"] = {"total": total, "available": avail,
+                             "used_pct": round((1 - avail / total) * 100, 1) if total else None}
+        except Exception:
+            pass
+        try:
+            du = shutil.disk_usage(str(Handler.store.root))
+            out["disk"] = {"total": du.total, "free": du.free,
+                           "used_pct": round(du.used / du.total * 100, 1) if du.total else None}
+        except Exception:
+            pass
+        try:
+            out["processes"] = sum(1 for d in Path("/proc").iterdir() if d.name.isdigit())
+        except Exception:
+            pass
+        return out
 
     @staticmethod
     def _log_tail(name: str, lines: int = 200) -> str:

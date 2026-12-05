@@ -172,6 +172,49 @@ class WebTest(unittest.TestCase):
         finally:
             httpd.shutdown(); httpd.server_close()
 
+    def test_03c_alert_config_api(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        st, body = self.req("GET", "/api/alert/config")
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(body)["config"]["city"], "Beijing")
+        st, body = self.req("POST", "/api/alert/config", {"city": "杭州", "cpu_threshold": 75})
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(body)["config"]["city"], "杭州")
+        self.assertFalse(json.loads(body)["config"]["fallback_to_offline"] == 0)
+        st, _ = self.req("POST", "/api/alert/config", {"cpu_threshold": 1})
+        self.assertEqual(st, 400)
+        st, body = self.req("GET", "/api/alert/status")
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(body)["config"]["cpu_threshold"], 75)
+
+    def test_03d_scene_create_run_delete(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        st, body = self.req("POST", "/api/devices", {"name": "scene-light", "type": "light"})
+        self.assertEqual(st, 200)
+        did = json.loads(body)["device"]["id"]
+        st, body = self.req("POST", "/api/scenes", {
+            "name": "回家", "actions": [{"device_id": did, "cmd": "on", "args": {}}]})
+        self.assertEqual(st, 200)
+        sid = json.loads(body)["scene"]["id"]
+        st, body = self.req("POST", "/api/scenes/%s/run" % sid, {})
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(body)["ok"])
+        self.store.get_device(did)
+        self.assertTrue(self.store.get_device(did)["state"]["on"])
+        st, _ = self.req("DELETE", "/api/scenes/" + sid)
+        self.assertEqual(st, 200)
+        self.req("DELETE", "/api/devices/" + did,
+                 extra_headers={"X-Lingos-Root-Key": getattr(WebTest, "root_key", "")})
+
+    def test_03e_diagnostics(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        st, body = self.req("GET", "/api/diagnostics")
+        self.assertEqual(st, 200)
+        d = json.loads(body)
+        self.assertIn("system", d)
+        self.assertGreaterEqual(d["system"]["processes"], 1)
+        self.assertIn("memory", d["system"])
+
     def test_03_second_setup_rejected(self):
         st, _ = self.req("POST", "/api/setup", {"username": "x", "password": "12345678"})
         self.assertEqual(st, 409)
