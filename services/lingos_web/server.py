@@ -424,6 +424,11 @@ class Store:
                               (json.dumps(state, ensure_ascii=False), dev_id))
             self.conn.commit()
 
+    def update_device_online(self, dev_id: str, online: bool):
+        with self.lock:
+            self.conn.execute("UPDATE devices SET online=? WHERE id=?", (1 if online else 0, dev_id))
+            self.conn.commit()
+
     def delete_device(self, dev_id: str):
         with self.lock:
             self.conn.execute("DELETE FROM devices WHERE id=?", (dev_id,))
@@ -3018,8 +3023,11 @@ class Handler(BaseHTTPRequestHandler):
         state["protocol"] = proto
         if existing:
             self.store.update_device_state(dev_id, state)
+            # A configured stream is not proof of online; wait for a real
+            # snapshot/frame before showing green.
+            self.store.update_device_online(dev_id, False)
         else:
-            self.store.add_device(dev_id, name, "camera", proto, 1, state)
+            self.store.add_device(dev_id, name, "camera", proto, 0, state)
         self.store.event("device", "camera upsert %s (%s)" % (dev_id, proto))
         return {"ok": True, "id": dev_id, "state": state}
 
