@@ -429,6 +429,20 @@ class WebTest(unittest.TestCase):
             self.req("DELETE", "/api/devices/" + did,
                      extra_headers={"X-Lingos-Root-Key": getattr(WebTest, "root_key", "")})
 
+    def test_03m_device_discover_import(self):
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        cand = {"id": "ha.imported_test", "name": "Imported", "type": "switch",
+                "protocol": "ha", "online": True, "state": {"entity_id": "switch.imported_test"}}
+        st, body = self.req("POST", "/api/devices/import", {"device": cand})
+        self.assertEqual(st, 200, body)
+        self.assertTrue(json.loads(body)["ok"])
+        st, body = self.req("GET", "/api/devices")
+        self.assertTrue(any(d["id"] == "ha.imported_test" for d in json.loads(body)["devices"]))
+        st, body = self.req("POST", "/api/devices/import", {"device": cand})
+        self.assertEqual(st, 409)
+        self.req("DELETE", "/api/devices/ha.imported_test",
+                 extra_headers={"X-Lingos-Root-Key": getattr(WebTest, "root_key", "")})
+
     def test_03l_scene_missing_device_is_error_not_crash(self):
         self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
         self.store.root.joinpath("state").mkdir(parents=True, exist_ok=True)

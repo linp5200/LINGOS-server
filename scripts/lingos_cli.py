@@ -77,7 +77,10 @@ def pids() -> list[int]:
             continue
         if not raw:
             continue
-        if raw.startswith(root + "/bin/") or f"{root}/share/lingos_web/server.py" in raw:
+        is_bin = raw.startswith(root + "/bin/")
+        is_web = (raw.startswith(root + "/state/") or raw.startswith(root + "/python/")) and \
+                 f"{root}/share/lingos_web/server.py" in raw
+        if is_bin or is_web:
             out.append(int(proc.name))
     return sorted(set(out))
 

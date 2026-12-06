@@ -2178,6 +2178,32 @@ class Handler(BaseHTTPRequestHandler):
             r = self.manager.discover(str(body.get("protocol") or "")) if self.manager else []
             self._json(200, {"devices": r, "count": len(r)})
             return
+        if path == "/api/devices/import":
+            usr = self._require("admin")
+            if not usr:
+                return
+            cand = body.get("device") if isinstance(body.get("device"), dict) else body
+            did = str(cand.get("id") or "").strip()
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", did):
+                self._json(400, {"error": "设备 id 非法"})
+                return
+            if self.store.get_device(did):
+                self._json(409, {"error": "设备已存在"})
+                return
+            name = str(cand.get("name") or did)[:64]
+            dtype = str(cand.get("type") or "switch")
+            if dtype not in ("light", "switch", "lock", "sensor", "camera"):
+                self._json(400, {"error": "设备类型非法"})
+                return
+            protocol = str(cand.get("protocol") or "virtual")
+            if protocol not in ("virtual", "ha", "mqtt", "miio"):
+                self._json(400, {"error": "协议非法"})
+                return
+            state = cand.get("state") if isinstance(cand.get("state"), dict) else {}
+            self.store.add_device(did, name, dtype, protocol, 1 if cand.get("online", True) else 0, state)
+            self.store.event("device", f"import {did} {protocol} by {usr['username']}")
+            self._json(200, {"ok": True, "id": did})
+            return
         if path.startswith("/api/devices/") and path.endswith("/command"):
             if usr["role"] != "admin":
                 self._json(403, {"error": "admin required"})
