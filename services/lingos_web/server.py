@@ -1047,14 +1047,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"username": usr["username"], "role": usr["role"]})
             return
-        if path in ("/", "/next", "/preview", "/preview.html"):
-            is_preview = path in ("/preview", "/preview.html")
-            if is_preview and not self._require():
-                return
+        if path in ("/preview", "/preview.html"):
+            # The old preview page was removed with the legacy Web.
+            self._redirect("/")
+            return
+        if path in ("/", "/next"):
             try:
-                html = (self.web_dir / ("preview.html" if is_preview else "app.html")).read_text(encoding="utf-8")
+                html = (self.web_dir / "app.html").read_text(encoding="utf-8")
             except Exception as e:
-                self._json(500, {"error": "preview unavailable", "detail": str(e)[:200]})
+                self._json(500, {"error": "desktop unavailable", "detail": str(e)[:200]})
                 return
             rooms = ["全部"]
             devices = []
