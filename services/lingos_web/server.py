@@ -3060,7 +3060,9 @@ class Handler(BaseHTTPRequestHandler):
         stream = str((dev.get("state") or {}).get("stream") or "").strip()
         if not stream.lower().startswith(("rtsp://", "rtmp://")):
             raise ValueError("recording needs rtsp/rtmp stream")
-        key = dev_id.replace("/", "_")[:96]
+        key = re.sub(r"[^A-Za-z0-9._-]", "_", dev_id)[:80].strip(".")
+        if not key:
+            key = "camera"
         with Handler.recorder_lock:
             proc = Handler.recorders.get(dev_id)
             if action == "stop":
@@ -4018,6 +4020,17 @@ def main() -> int:
     except KeyboardInterrupt:
         log("stopping")
     finally:
+        with Handler.recorder_lock:
+            for _dev, _proc in list(Handler.recorders.items()):
+                try:
+                    _proc.terminate()
+                    _proc.wait(timeout=3)
+                except Exception:
+                    try:
+                        _proc.kill()
+                    except Exception:
+                        pass
+            Handler.recorders.clear()
         gw = getattr(Handler, "dsh_gateway", None)
         if gw is not None:
             try:

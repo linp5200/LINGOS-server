@@ -182,6 +182,8 @@ EOF
 chmod +x "$DEST/check_env.sh"
 
 cp -a "$ROOT/scripts/lingos-control.sh" "$DEST/lingos-control.sh" 2>/dev/null || true
+cp -a "$ROOT/scripts/lingos_cli.py" "$DEST/lingos" 2>/dev/null || true
+chmod +x "$DEST/lingos" 2>/dev/null || true
 
 # ---------- 6. 启动包装（LD_LIBRARY_PATH 兜底 dlopen 场景 + 包根导出） ----------
 cat > "$DEST/start.sh" <<'EOF'
@@ -311,13 +313,14 @@ fi
 [ -d "$DIR/share/lingos_device" ] && cp -a "$DIR"/share/lingos_device/* "$TARGET/share/lingos_device/" 2>/dev/null || true
 # 3) 放启动脚本
 cp -a "$DIR/start.sh" "$TARGET/start.sh" 2>/dev/null || true
+cp -a "$DIR/lingos" "$TARGET/lingos" 2>/dev/null || true
 # 【0.4.4】伴随部署脚本（简便启停 + 依赖自检）
 [ -f "$DIR/check_deps.sh" ] && cp -a "$DIR/check_deps.sh" "$TARGET/" 2>/dev/null || true
 [ -f "$DIR/lingos-control.sh" ] && cp -a "$DIR/lingos-control.sh" "$TARGET/" 2>/dev/null || true
 [ -f "$DIR/lingos.sh" ]     && cp -a "$DIR/lingos.sh"     "$TARGET/" 2>/dev/null || true
 [ -d "$DIR/dsh" ] && cp -a "$DIR/dsh/." "$TARGET/dsh/" 2>/dev/null || true
 [ -f "$DIR/VERSION" ] && cp -a "$DIR/VERSION" "$TARGET/version" 2>/dev/null || true
-chmod +x "$TARGET/bin/"* "$TARGET/start.sh" "$TARGET/check_deps.sh" "$TARGET/lingos.sh" 2>/dev/null || true
+chmod +x "$TARGET/bin/"* "$TARGET/start.sh" "$TARGET/lingos" "$TARGET/check_deps.sh" "$TARGET/lingos.sh" 2>/dev/null || true
 # 3.5) 【0.7.0 S0-1 修复】部署 Python AI 脚本到 bin/
 #   历史缺陷：install.sh 从不复制 python/server/*.py 到 bin/ →
 #   运行的是很久以前手工拷贝或 main.c 单文件复制的老版 ai_server
@@ -346,7 +349,8 @@ if [ -f "$ROOT/scripts/check_deps.sh" ]; then
 fi
 echo "=========================================="
 echo "✅ 安装完成: $TARGET"
-echo "   启动: cd '$TARGET' && ./start.sh"
+echo "   启动: $TARGET/lingos start   （旧 ./start.sh 仍可用）"
+echo "   状态: $TARGET/lingos status --offline"
 echo "   Web UI: http://<host>:8083/"
 echo "   依赖自检: ./check_deps.sh --install"
 echo "=========================================="
@@ -384,6 +388,8 @@ cp -a "$ROOT"/webui/* "$SYS_DEST/share/webui/" 2>/dev/null || true
 [ -f "$DEST/start.sh" ]       && cp -a "$DEST/start.sh"       "$SYS_DEST/"
 [ -f "$ROOT/scripts/check_deps.sh" ] && cp -a "$ROOT/scripts/check_deps.sh" "$SYS_DEST/"
 [ -f "$ROOT/scripts/lingos.sh" ]     && cp -a "$ROOT/scripts/lingos.sh"     "$SYS_DEST/"
+[ -f "$DEST/lingos" ]         && cp -a "$DEST/lingos"         "$SYS_DEST/lingos"
+chmod +x "$SYS_DEST/lingos" 2>/dev/null || true
 [ -f "$DEST/manifest.json" ]  && cp -a "$DEST/manifest.json"  "$SYS_DEST/"
 cat > "$SYS_DEST/README.txt" <<'EOF'
 LING OS sysbin 包（系统二进制 + Python 脚本 + Web UI + 部署脚本）
@@ -394,7 +400,7 @@ LING OS sysbin 包（系统二进制 + Python 脚本 + Web UI + 部署脚本）
   python3 + requests + websocket-client；glibc >= 2.35
 
 一键部署：bash install.sh /LINGOS      （或 bash deploy_*.sh）
-日常启停：bash lingos.sh start|stop|restart|status|log
+日常启停：./lingos start|stop|restart|status（旧 lingos.sh 兼容）
 依赖自检：bash check_deps.sh --install
 Web UI：  http://<host>:8083/
 EOF

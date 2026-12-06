@@ -117,6 +117,13 @@ else
     note "无 lingos_snapshot 单测"
 fi
 
+note "== lingos 控制面测试 =="
+if [ -f tests/test_lingos_cli.py ]; then
+    python3 -m unittest discover -s tests -p 'test_lingos_cli.py' 2>/tmp/syntax.err || { bad "lingos_cli 单测"; cat /tmp/syntax.err; }
+else
+    note "无 lingos_cli 单测"
+fi
+
 note "== Desktop Entry =="
 while IFS= read -r f; do
     head -1 "$f" | grep -q '^\[Desktop Entry\]' || bad "$f: 缺少 [Desktop Entry]"

@@ -14,6 +14,93 @@ ALLOW_LEGACY="${LINGOS_ALLOW_LEGACY:-0}"
 log() { printf '[install-lingos] %s\n' "$*"; }
 die() { printf '[install-lingos] ERROR: %s\n' "$*" >&2; exit 1; }
 
+# Install/update contract. A staging directory such as <storage>/update/ is
+# never the runtime root unless the caller explicitly sets --target/--root.
+INTERACTIVE=""
+START_AFTER=0
+START_EXPLICIT=0
+TARGET_KIND="${LINGOS_TARGET_KIND:-rootfs}"
+TARGET_EXPLICIT=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --root) ROOT="${2:?--root 需要参数}"; TARGET_EXPLICIT=1; shift 2 ;;
+    --target) ROOT="${2:?--target 需要参数}"; TARGET_EXPLICIT=1; shift 2 ;;
+    --target-kind) TARGET_KIND="${2:?--target-kind 需要参数}"; shift 2 ;;
+    --interactive) INTERACTIVE=1; shift ;;
+    --non-interactive|--noninteractive) INTERACTIVE=0; shift ;;
+    --start) START_AFTER=1; START_EXPLICIT=1; shift ;;
+    --no-start) START_AFTER=0; START_EXPLICIT=1; shift ;;
+    -h|--help)
+      cat <<'USAGE'
+用法: install-lingos.sh [--root DIR] [--target DIR] [--target-kind rootfs]
+                        [--interactive|--non-interactive] [--start|--no-start]
+--target 是实际安装根；不等于暂存目录。当前 Release 只提供 rootfs 资产，
+block/image 会明确失败，不会猜目标或写盘。
+USAGE
+      exit 0 ;;
+    *) die "未知参数: $1" ;;
+  esac
+done
+case "$TARGET_KIND" in
+  rootfs) ;;
+  block|image)
+    die "当前 Release 没有可用于 $TARGET_KIND 的完整系统镜像；拒绝写入分区/扇区。请提供对应镜像资产后再启用。" ;;
+  *) die "非法 --target-kind: $TARGET_KIND" ;;
+esac
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+IN_UPDATE=0
+case "$SCRIPT_DIR" in */update|*/update/*) IN_UPDATE=1 ;; esac
+if [ -z "$INTERACTIVE" ]; then
+  if [ ! -t 0 ] || [ ! -t 1 ]; then
+    INTERACTIVE=0
+  else
+    # update/ is an embedded signal; an attached terminal still defaults to
+    # interactive to avoid accidentally writing a target disk.
+    INTERACTIVE=1
+  fi
+fi
+PROFILE=standard
+[ "$IN_UPDATE" = "1" ] && PROFILE=embedded
+if [ "$IN_UPDATE" = "1" ] && [ "$INTERACTIVE" = "0" ] && [ "$TARGET_EXPLICIT" = "0" ]; then
+  die "在 update/ 下无交互运行必须显式指定 --target（实际安装根），不能默认写 /LINGOS"
+fi
+CANON="$(realpath -m "$ROOT" 2>/dev/null || true)"
+[ -n "$CANON" ] || die "无法解析安装目标: $ROOT"
+case "$CANON" in
+  /|/bin|/bin/*|/boot|/boot/*|/dev|/dev/*|/etc|/etc/*|/home|/media|/mnt|/root|/lib|/lib/*|/lib64|/lib64/*|/proc|/proc/*|/run|/run/*|/sbin|/sbin/*|/sys|/sys/*|/usr|/usr/*|/var|/var/*|/opt|/opt/*|/srv|/srv/*)
+    die "拒绝安装到系统目录: $CANON" ;;
+esac
+case "$CANON" in */..|*/../*) die "目标路径不安全: $CANON" ;; esac
+if [ -e "$CANON" ] && [ ! -d "$CANON" ]; then die "目标不是目录: $CANON"; fi
+if [ "$(id -u)" = "0" ]; then
+  _parent="$(dirname "$CANON")"
+  while [ ! -d "$_parent" ]; do _parent="$(dirname "$_parent")"; done
+  [ "$(stat -c %u "$_parent")" = "0" ] || die "目标父目录必须由 root 拥有: $_parent"
+  _pmode="$(stat -c %a "$_parent")"
+  if [ $((8#$_pmode & 0022)) -ne 0 ] && [ "${LINGOS_ALLOW_UNSAFE_TARGET:-0}" != "1" ]; then
+    die "目标父目录可被组/其他写: $_parent（测试可设 LINGOS_ALLOW_UNSAFE_TARGET=1）"
+  fi
+  if [ -d "$CANON" ]; then
+    [ "$(stat -c %u "$CANON")" = "0" ] || die "目标目录必须由 root 拥有: $CANON"
+  fi
+fi
+if [ -d "$CANON" ] && [ -n "$(ls -A "$CANON" 2>/dev/null)" ]; then
+  IS_LINGOS=0
+  [ -f "$CANON/etc/install.json" ] && IS_LINGOS=1
+  [ -f "$CANON/bin/lingos_linux" ] && [ -f "$CANON/start.sh" ] && IS_LINGOS=1
+  if [ "$IS_LINGOS" = "0" ]; then
+    if [ "$INTERACTIVE" = "0" ]; then die "无交互模式拒绝覆盖非 LING OS 目录: $CANON"; fi
+    ask_yn "目标非空且不是 LING OS 安装：$CANON。继续？" || die "已取消"
+  fi
+fi
+if [ "$INTERACTIVE" = "1" ] && [ -t 0 ]; then
+  ask_yn "确认安装目标：$CANON？" || die "已取消"
+fi
+ROOT="$CANON"
+if [ -d "$ROOT" ]; then chmod 755 "$ROOT" 2>/dev/null || true; fi
+if [ "$INTERACTIVE" = "0" ]; then log "无交互安装：不等待输入；目标=$ROOT"; fi
+
 fetch() { # fetch URL OUT — direct first, then GitHub mirror fallbacks
   local url="$1" out="$2" cand
   local -a urls=()
@@ -35,9 +122,9 @@ fetch() { # fetch URL OUT — direct first, then GitHub mirror fallbacks
   done
   return 1
 }
-ask_yn() { # prompt default-N
+ask_yn() { # prompt default-N; never block in noninteractive mode
+  if [ "${INTERACTIVE:-1}" = "0" ] || [ ! -t 0 ]; then return 1; fi
   printf '%s [y/N] ' "$1"
-  if [ ! -t 0 ]; then echo; return 1; fi
   read -r a || true
   case "${a:-N}" in y|Y|yes|YES) return 0;; *) return 1;; esac
 }
@@ -68,9 +155,10 @@ ensure_node() {
   if fetch "https://nodejs.org/dist/v${need}/SHASUMS256.txt" "$TMP/node-SHASUMS256.txt"; then
     want="$(grep " $(basename "$url")$" "$TMP/node-SHASUMS256.txt" | awk '{print $1}' | head -1)"
     got="$(sha256sum "$tmp" | awk '{print $1}')"
-    [ -z "$want" ] || [ "$want" = "$got" ] || die "Node SHA256 不匹配"
+    [ -n "$want" ] || die "Node SHASUMS256 缺少 $(basename "$url")"
+    [ "$want" = "$got" ] || die "Node SHA256 不匹配"
   else
-    log "WARN: 无法取得 Node SHASUMS256.txt，跳过校验"
+    die "无法取得 Node SHASUMS256.txt，拒绝以 root 解压未校验工具链"
   fi
   mkdir -p "$ROOT/state/toolchain"
   tar -xJf "$tmp" -C "$ROOT/state/toolchain" || return 1
@@ -144,7 +232,7 @@ import json,sys; print(json.load(open(sys.argv[1])).get('dsh',{}).get('default',
 PY
 )"
 # Experimental DSH is opt-in and never selected silently.
-if [ -t 0 ] && [ -z "${LINGOS_EXPERIMENTAL:-}" ]; then
+if [ "${INTERACTIVE:-1}" = "1" ] && [ -t 0 ] && [ -z "${LINGOS_EXPERIMENTAL:-}" ]; then
   EXP="$(python3 - "$MANIFEST" <<'PY'
 import json,sys
 print(','.join(json.load(open(sys.argv[1])).get('dsh',{}).get('experimental',[])))
@@ -169,8 +257,19 @@ if dsh_existing_ok "$DSH_VER"; then
   DSH_REUSED=1
 elif [ -n "$DSH_URL" ]; then
   DSH_ASSET="$TMP/dsh-runtime.tar.gz"
+  DSH_SHA="$(python3 - "$MANIFEST" "$ARCH" "$DSH_VER" <<'PYEOF_DSHSHA'
+import json,sys
+d=json.load(open(sys.argv[1])).get('dsh',{}).get('runtime',{}).get(sys.argv[3],{}).get(sys.argv[2],{})
+print(d.get('sha256','') if isinstance(d,dict) else '')
+PYEOF_DSHSHA
+)"
   log "DSH ${DSH_VER} runtime"
   fetch "$DSH_URL" "$DSH_ASSET" || die "DSH runtime 下载失败"
+  if [ -n "$DSH_SHA" ]; then
+    [ "$(sha256sum "$DSH_ASSET" | awk '{print $1}')" = "$DSH_SHA" ] || die "DSH runtime SHA256 不匹配"
+  else
+    die "manifest 未提供 DSH runtime SHA256，拒绝以 root 解压未校验资产"
+  fi
 else
   log "当前 Release 没有 DSH ${DSH_VER:-?} 预构建 runtime；改用 npm/PyPI 动态安装"
   read -r DSH_NODE DSH_SDK DSH_NPM < <(python3 - "$MANIFEST" "$DSH_VER" <<'PY'
@@ -184,8 +283,9 @@ fi
 
 tar -xzf "$TMP/$DL" -C "$TMP"
 PKG="$(find "$TMP" -maxdepth 1 -mindepth 1 -type d | head -1)"
-[ -f "$PKG/install.sh" ] || die "包内缺少 install.sh"
+[ -n "$PKG" ] && [ -f "$PKG/install.sh" ] || die "包内缺少 install.sh"
 mkdir -p "$ROOT" "$ROOT/log"
+chmod 755 "$ROOT" 2>/dev/null || true
 bash "$PKG/install.sh" "$ROOT"
 
 if [ "${DSH_REUSED:-0}" != "1" ] && [ -n "$DSH_URL" ]; then
@@ -194,10 +294,56 @@ if [ "${DSH_REUSED:-0}" != "1" ] && [ -n "$DSH_URL" ]; then
   log "DSH runtime 安装到 $ROOT/state/dsh"
 fi
 
-log "安装完成：LINGOS ${LVER}"
-if ask_yn "现在启动？"; then
-  (cd "$ROOT" && nohup ./start.sh > "$ROOT/log/start.log" 2>&1 &) || true
-  log "已请求启动，查看 $ROOT/log/start.log"
+python3 - "$ROOT" "$LVER" "$PROFILE" "$TARGET_KIND" "$INTERACTIVE" <<'PYEOF_META'
+import json, os, sys, time
+root, ver, profile, kind, interactive = sys.argv[1:6]
+path = os.path.join(root, "etc", "install.json")
+os.makedirs(os.path.dirname(path), exist_ok=True)
+data = {
+    "root": os.path.abspath(root),
+    "version": ver,
+    "profile": profile,
+    "target": {"kind": kind, "path": os.path.abspath(root)},
+    "interaction": "interactive" if interactive == "1" else "noninteractive",
+    "installed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+}
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+os.chmod(tmp, 0o600)
+os.replace(tmp, path)
+if interactive != "1":
+    startup = os.path.join(root, "state", "startup.json")
+    os.makedirs(os.path.dirname(startup), exist_ok=True)
+    with open(startup + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"mode": "background", "persist": True, "source": "noninteractive-install",
+                   "updated_at": data["installed_at"]}, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.chmod(startup + ".tmp", 0o600)
+    os.replace(startup + ".tmp", startup)
+PYEOF_META
+# Runtime root must not be writable by group/other: start.sh sources
+# etc/lingos.env as root.
+chmod 755 "$ROOT" "$ROOT/start.sh" "$ROOT/lingos" 2>/dev/null || true
+[ -d "$ROOT/etc" ] && chmod 755 "$ROOT/etc" 2>/dev/null || true
+[ -f "$ROOT/etc/lingos.env" ] && chmod 600 "$ROOT/etc/lingos.env" 2>/dev/null || true
+[ -d "$ROOT/state" ] && chmod 700 "$ROOT/state" 2>/dev/null || true
+[ -d "$ROOT/run" ] && chmod 700 "$ROOT/run" 2>/dev/null || true
+[ -d "$ROOT/log" ] && chmod 755 "$ROOT/log" 2>/dev/null || true
+
+log "安装完成：LINGOS ${LVER}（profile=$PROFILE, interaction=$([ "$INTERACTIVE" = 1 ] && echo interactive || echo noninteractive)）"
+DO_START="$START_AFTER"
+if [ "$INTERACTIVE" = "1" ] && [ "$START_EXPLICIT" = "0" ] && ask_yn "现在启动？"; then
+  DO_START=1
+fi
+if [ "$DO_START" = "1" ]; then
+  if [ -x "$ROOT/lingos" ]; then
+    "$ROOT/lingos" --root "$ROOT" start || die "启动失败；查看 $ROOT/log/start.log"
+    log "已请求启动，查看 $ROOT/log/start.log"
+  else
+    die "安装包缺少 lingos 控制面；请重新安装"
+  fi
 else
-  log "未启动；启动：cd $ROOT && ./start.sh"
+  log "未启动；启动：$ROOT/lingos start   查看状态：$ROOT/lingos status --offline"
 fi
