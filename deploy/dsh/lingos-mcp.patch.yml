@@ -21,3 +21,10 @@
           initialDelayMs: 500
           maxDelayMs: 30000
           maxAttempts: 10
+
+# Sandbox defaults preserve the current behaviour; LINGOS can tighten this
+# without editing the profile. read-only / workspace-write / danger-full-access.
+- id: sandbox-policy
+  config:
+    mode: !!js process.env.LINGOS_DSH_SANDBOX_MODE || "danger-full-access"
+    workspaceRoot: !!js process.env.LINGOS_DSH_WORKSPACE || process.cwd()
