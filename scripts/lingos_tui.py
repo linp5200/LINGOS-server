@@ -442,6 +442,22 @@ def _touch_supported() -> bool:
         x in term for x in ("kitty", "wezterm", "sixel", "xterm-kitty"))
 
 
+SETTING_LABELS = {
+    "language": "语言", "display_name": "设备/家庭名称", "weather_city": "天气城市",
+    "ai_model": "AI 模型", "ai_thinking_mode": "思考强度", "ai_show_tools": "显示工具卡",
+    "ai_show_thinking": "显示思考链", "ha_url": "Home Assistant 地址", "ha_token": "HA 令牌",
+    "notify_webhook": "通知 Webhook", "notify_email_to": "通知邮箱", "smtp_host": "SMTP 主机",
+    "smtp_port": "SMTP 端口", "smtp_user": "SMTP 用户", "smtp_from": "发件人",
+    "recording_keep_days": "录像保留天数", "mqtt_host": "MQTT 主机", "mqtt_port": "MQTT 端口",
+    "mqtt_user": "MQTT 用户", "mqtt_prefix": "MQTT 前缀", "sms_provider": "短信服务商",
+    "sms_url": "短信 URL", "security_level": "安防等级",
+}
+
+
+def _setting_label(key: str) -> str:
+    return SETTING_LABELS.get(str(key), str(key))
+
+
 _TOOL_GROUPS = (
     ("视觉", ("look_", "recordings")),
     ("听觉", ("listen_", "audio")),
@@ -460,6 +476,18 @@ def _tool_group(name: str) -> str:
         if any(w in raw for w in words):
             return label
     return "通用"
+
+
+def _chat_bubble(text: str, label: str, width: int, right: bool = False) -> list[str]:
+    inner = max(12, min(width, max(24, int(width * 0.72))))
+    parts = _wrap_text(str(label) + str(text or ""), inner)
+    out = []
+    for part in parts:
+        if right:
+            out.append(" " * max(0, width - _display_width(part)) + part)
+        else:
+            out.append(part)
+    return out
 
 
 def _wrap_text(text: str, width: int) -> list[str]:
@@ -611,7 +639,46 @@ class Tui:
         elif page == "weather":
             self.data = self._safe("/api/weather")
         elif page == "apps":
-            self.data = self._safe("/api/apps")
+            items = self._items()
+            lines = ["LINGOS 应用"]
+            if self.app_filter:
+                lines.append(f"筛选：{self.app_filter}")
+            lines.append("")
+            if self.error:
+                lines = ["LINGOS 应用", "", "加载失败：" + self.error]
+            elif not items:
+                lines = ["LINGOS 应用", "", "没有匹配应用。" if self.app_filter else "没有应用。"]
+            elif self.input_mode == "touch":
+                # Touch launcher: horizontal app grid (desktop-like), not a long list.
+                cols = 3 if width >= 72 else 2
+                cell = max(10, (width - 2) // cols)
+                for row_start in range(0, len(items), cols):
+                    row_y = y + len(lines)
+                    row = []
+                    for col, app in enumerate(items[row_start:row_start + cols]):
+                        idx = row_start + col
+                        mark = "▍" if idx == self.selected else " "
+                        name = str(app.get("name") or app.get("id") or "")
+                        label = f"{mark}{name}"
+                        if app.get("version"):
+                            label += " " + str(app.get("version"))
+                        label = label[:max(1, cell - 1)]
+                        row.append(label.ljust(cell))
+                        self._hit(row_y, x + col * cell, cell - 1, 1, lambda i=idx: self._open_app_index(i))
+                    lines.append("".join(row).rstrip())
+                    lines.append("")
+            else:
+                visible = max(1, height - (5 if self.app_filter else 4))
+                start = max(0, min(self.selected - visible // 2, max(0, len(items) - visible)))
+                for i, app in enumerate(items[start:start + visible], start=start):
+                    mark = "▍" if i == self.selected else " "
+                    if app.get("builtin"):
+                        kind = "内置"
+                    else:
+                        kind = "插件 · " + ("启用" if app.get("enabled", True) else "停用")
+                    lines.append(f"{mark}{i+1:2d} [{kind}] {app.get('name') or app.get('id')}  {app.get('version', '')}")
+                    self._hit(y + len(lines) - 1, x, width, 1, lambda idx=i: self._open_app_index(idx))
+            lines += ["", "Enter 或单击应用打开；触摸模式为横向网格；? 帮助"]
         elif page == "devices":
             self.data = self._safe("/api/devices")
         elif page == "alerts":
@@ -1005,6 +1072,8 @@ class Tui:
                     kind = "插件 · " + ("启用" if app.get("enabled", True) else "停用")
                 lines.append(f"{mark}{i+1:2d} [{kind}] {app.get('name') or app.get('id')}  {app.get('version', '')}")
                 self._hit(y + len(lines) - 1, x, width, 1, lambda idx=i: self._open_app_index(idx))
+                if self.input_mode == "touch":
+                    lines.append("")
             if not items and not self.error:
                 lines = ["LINGOS 应用", ""]
                 lines.append("没有匹配应用。" if self.app_filter else "没有应用。")
@@ -1122,7 +1191,8 @@ class Tui:
             for i, item in enumerate(items[start:start + visible], start=start):
                 mark = "▍" if i == self.selected else " "
                 value = _redact(item.get("value"), str(item.get("key")))
-                lines.append(f"{mark}{item.get('key', '')} = {value}")
+                key = str(item.get('key', ''))
+                lines.append(f"{mark}{_setting_label(key)} [{key}] = {value}")
             if not items:
                 lines = ["通知设置", "", "没有通知配置。"]
             lines += ["", "Enter 编辑，t 发送测试"]
@@ -1214,7 +1284,14 @@ class Tui:
         elif page == "system":
             d = self.data.get("diagnostics")
             l = self.data.get("logs")
-            lines = ["诊断", *_kv_lines(d, 20), "", "日志（start.log）", *_kv_lines(l, 20)]
+            lines = ["系统日志与诊断", "",
+                     "诊断：服务运行状态；日志：start.log 最近输出（只读）。", ""]
+            lines += ["● 诊断", *_kv_lines(d, 20), ""]
+            content = l.get("content") if isinstance(l, dict) else None
+            if isinstance(content, str) and content:
+                lines += ["● start.log（最近输出）"] + content.splitlines()[-12:]
+            else:
+                lines += ["● start.log（最近输出）", *_kv_lines(l, 10)]
         elif page == "settings":
             items = self._items()
             visible = max(1, height - 2)
@@ -1226,7 +1303,7 @@ class Tui:
                 lines.append(f"{mark}{item.get('key', '')} = {value}")
             if not items:
                 lines = ["LINGOS 设置", "", "没有设置项。"]
-            lines += ["", "Enter 编辑当前项（需要确认）"]
+            lines += ["", "Enter 编辑当前项（需要确认）；方括号内是配置键名，灰色说明见帮助。"]
         elif page in EXTRA_ENDPOINTS:
             lines = _kv_lines(_redact(self.data), 60)
         elif page == "ai":
@@ -1245,19 +1322,37 @@ class Tui:
                 (3, self._ai_toggle_tools),
                 (4, self._ai_toggle_thinking),
             ]
-            # Render previous turns, then the latest turn's thinking/tool
-            # events, then the latest answer: events must come before answer.
-            pairs = self.ai_history[:-1] if self.ai_history else []
+            busy = self.ai_busy
+            pairs = self.ai_history if busy else (self.ai_history[:-1] if self.ai_history else [])
             for q, a in pairs:
-                lines.extend(_wrap_text("你：" + str(q), width))
-                lines.extend(_wrap_text("AI：" + str(a), width))
+                lines.extend(_chat_bubble(q, "你：", width, right=True))
+                lines.extend(_chat_bubble(a, "AI：", width))
                 lines.append("")
+            if busy:
+                if self.ai_user_text:
+                    lines.extend(_chat_bubble(self.ai_user_text, "你：", width, right=True))
+            elif self.ai_history:
+                lines.extend(_chat_bubble(self.ai_history[-1][0], "你：", width, right=True))
+            if self.ai_stream_reasoning and self.ai_show_thinking:
+                lines.extend(_chat_bubble(self.ai_stream_reasoning, "[思考] ", width))
+            # Reasoning/tool events stay in their real order. Multiple cycles
+            # (think -> tool -> think -> tool -> answer) remain visible.
             for idx, ev in enumerate(self.ai_events):
                 kind = ev.get("kind")
-                if kind == "reasoning":
+                if kind == "delta_reasoning":
+                    if self.ai_stream_reasoning or not self.ai_show_thinking:
+                        continue
+                    label = "[思考]"
+                    body = str(ev.get("text") or "")
+                elif kind == "delta":
+                    continue
+                elif kind == "reasoning":
                     if not self.ai_show_thinking:
                         continue
                     label = "[思考]"
+                    body = str(ev.get("text") or "")
+                elif kind == "why":
+                    label = "[说明]"
                     body = str(ev.get("text") or "")
                 elif kind in ("tool", "tool_result"):
                     if not self.ai_show_tools:
@@ -1281,20 +1376,16 @@ class Tui:
                     continue
                 mark = "▾" if idx in self.ai_event_expanded else "▸"
                 first_line = len(lines)
-                lines.extend(_wrap_text(f"{mark} {label} {body}", width))
+                lines.extend(_chat_bubble(body, mark + " " + label + " ", width))
                 pending.append((first_line, lambda i=idx: self._ai_toggle_event(i)))
                 if idx in self.ai_event_expanded:
                     for part in _wrap_text(body, max(4, width - 2)):
                         lines.append("  " + part)
-            if self.ai_stream_reasoning and self.ai_show_thinking:
-                lines.extend(_wrap_text("[思考流] " + self.ai_stream_reasoning, width))
             if self.ai_stream_text:
-                lines.extend(_wrap_text("AI（生成中）：" + self.ai_stream_text, width))
+                lines.extend(_chat_bubble(self.ai_stream_text, "AI（生成中）：", width))
                 lines.append("")
-            if self.ai_history:
-                q, a = self.ai_history[-1]
-                lines.extend(_wrap_text("你：" + str(q), width))
-                lines.extend(_wrap_text("AI：" + str(a), width))
+            if not busy and self.ai_history:
+                lines.extend(_chat_bubble(self.ai_history[-1][1], "AI：", width))
                 lines.append("")
             if self.ai_progress:
                 lines.append("处理中：")
@@ -1348,9 +1439,29 @@ class Tui:
                 "说明：只显示当前页可执行的动作；页面切换后动作条会变化。",
                 "App 行可单击打开；M 开关鼠标；滚轮滚动 AI 对话。",
                 "Esc 返回 App 列表；数字 1-9 可直接跳转（仍保留键盘捷径）。",
+                "AI 输入：/new /sessions /config /file <path> /image <path> /tools /help",
+                "AI 输入：@ 文件  # 图片  ^T 切换触摸/键盘  Esc 收回输入焦点",
             ]
+        ai_mode = ""
         for j, line in enumerate(lines[:height]):
-            self._put(y + j, x, line, width)
+            attr = 0
+            if page == "ai":
+                stripped = line.lstrip()
+                if stripped.startswith("你："):
+                    ai_mode = "user"
+                elif stripped.startswith("AI：") or stripped.startswith("AI（生成中）"):
+                    ai_mode = "answer"
+                elif (stripped.startswith("▸") or stripped.startswith("▾")
+                      or stripped.startswith("[思考") or stripped.startswith("[工具")
+                      or stripped.startswith("[完成") or stripped.startswith("[说明")):
+                    ai_mode = "meta"
+                if ai_mode == "meta":
+                    attr = curses.A_DIM
+                elif ai_mode == "answer":
+                    attr = curses.A_BOLD
+                elif ai_mode == "user":
+                    attr = self._color(1)
+            self._put(y + j, x, line, width, attr)
 
     def _footer(self, height: int, width: int):
         if self._actual_page() == "ai" and not self.error:
@@ -2641,27 +2752,34 @@ class Tui:
             self._set(error="AI 处理中，配置暂不可用")
             return
         cfg = self.ai_config if isinstance(self.ai_config, dict) else {}
-        model = self._prompt("DSH 模型 deepseek-v4-flash/deepseek-v4-pro [%s]: " %
-                             (cfg.get("ai_model") or "deepseek-v4-flash"))
-        if model is None:
+        current_model = cfg.get("ai_model") or "deepseek-v4-flash"
+        current_mode = cfg.get("ai_thinking_mode") or "auto"
+        model = self._prompt("DSH 模型 deepseek-v4-flash/deepseek-v4-pro [%s]: " % current_model).strip()
+        if not model:
+            model = current_model
+        if model not in ("deepseek-v4-flash", "deepseek-v4-pro"):
+            self._set(error="模型只能是 deepseek-v4-flash / deepseek-v4-pro")
             return
-        mode = self._prompt("思考模式 auto/off/low/high [%s]: " %
-                            (cfg.get("ai_thinking_mode") or "auto"))
-        if mode is None:
+        mode = self._prompt("思考模式 auto/off/low/high [%s]: " % current_mode).strip()
+        if not mode:
+            mode = current_mode
+        if mode not in ("auto", "off", "low", "high"):
+            self._set(error="思考模式只能是 auto/off/low/high")
             return
-        tools = self._prompt("显示工具卡 y/n [%s]: " % ("y" if self.ai_show_tools else "n"))
-        if tools is None:
+        tools = self._prompt("显示工具卡 y/n，回车保持 [%s]: " % ("y" if self.ai_show_tools else "n")).strip().lower()
+        thinking = self._prompt("显示思考链 y/n，回车保持 [%s]: " % ("y" if self.ai_show_thinking else "n")).strip().lower()
+        if tools not in ("y", "yes", "1", "true", "n", "no", "0", "false", ""):
+            self._set(error="显示工具卡只能是 y/n")
             return
-        thinking = self._prompt("显示思考链 y/n [%s]: " % ("y" if self.ai_show_thinking else "n"))
-        if thinking is None:
+        if thinking not in ("y", "yes", "1", "true", "n", "no", "0", "false", ""):
+            self._set(error="显示思考链只能是 y/n")
             return
         payload = {
-            "ai_model": model.strip(),
-            "ai_thinking_mode": mode.strip(),
-            "ai_show_tools": "1" if tools.strip().lower() in ("y", "yes", "1", "true") else "0",
-            "ai_show_thinking": "1" if thinking.strip().lower() in ("y", "yes", "1", "true") else "0",
+            "ai_model": model,
+            "ai_thinking_mode": mode,
+            "ai_show_tools": ("1" if self.ai_show_tools else "0") if tools == "" else ("1" if tools in ("y", "yes", "1", "true") else "0"),
+            "ai_show_thinking": ("1" if self.ai_show_thinking else "0") if thinking == "" else ("1" if thinking in ("y", "yes", "1", "true") else "0"),
         }
-        payload = {k: v for k, v in payload.items() if v != ""}
         if not self._choose("y", ["y", "n"], "保存 AI 配置？ "):
             return
         try:
@@ -2805,14 +2923,16 @@ class Tui:
             line = "› " + text[-(max(1, width - 4)):]
         self._put(top, 0, line, width, self._color(1))
         self._hit(top, 0, width, 1, self._ai_focus_input)
+        row = top + 1
         if touch:
             hint = "/ 指令   @ 文件   # 图片       Enter 发送   Esc 返回"
-            self._put(top + 1, 0, hint, width, self._color(2))
+            self._put(row, 0, hint, width, self._color(2))
             for needle, handler in (("/ 指令", self._ai_show_commands), ("@ 文件", self._ai_attach_file),
                                     ("# 图片", self._ai_attach_image)):
                 pos = hint.find(needle)
                 if pos >= 0:
-                    self._hit(top + 1, pos, len(needle), 1, handler)
+                    self._hit(row, pos, len(needle), 1, handler)
+            row += 1
         status = ""
         if self.error:
             status = "错误：" + self.error
@@ -3182,10 +3302,14 @@ def run_tui(url: str | None = None, allow_start: bool = True,
         username = _setup_admin(client, root)
         if not username:
             return 1
+        _save_tui_session(client, root, username)
     else:
-        username = _login_prompt(client)
+        username = _resume_tui_session(client, root) if local_service else None
+        if not username:
+            username = _login_prompt(client)
         if not username:
             return 1
+        _save_tui_session(client, root, username)
     if local_service and not _config_wizard(client, root):
         return 1
     print()
@@ -3204,12 +3328,55 @@ def run_tui(url: str | None = None, allow_start: bool = True,
             username = _login_prompt(client)
             if not username:
                 return 1
+            _save_tui_session(client, root, username)
             if local_service and not _config_wizard(client, root):
                 return 1
             continue
         break
     print("已退出 LINGOS 终端 Shell；服务未停止。")
     return 0
+
+
+def _tui_session_path(root: str) -> Path:
+    return Path(root) / "state" / "tui_session.json"
+
+
+def _resume_tui_session(client: ApiClient, root: str) -> str | None:
+    """Reuse the saved login cookie while the service (or DB session) is alive."""
+    path = _tui_session_path(root)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    cookie = str(data.get("cookie") or "")
+    if not cookie:
+        return None
+    client.cookie = cookie
+    try:
+        me = client.get("/api/me")
+    except ApiError as exc:
+        if exc.status == 401:
+            client.cookie = ""
+        return None
+    if isinstance(me, dict) and me.get("username"):
+        return str(me.get("username"))
+    return None
+
+
+def _save_tui_session(client: ApiClient, root: str, username: str) -> None:
+    if not client.cookie:
+        return
+    try:
+        path = _tui_session_path(root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({"username": username, "cookie": client.cookie}, ensure_ascii=False) + "\n",
+                       encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 
 def _login_prompt(client: ApiClient) -> str | None:
