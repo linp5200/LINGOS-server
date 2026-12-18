@@ -88,10 +88,10 @@ impl Api {
 
 struct App { api: Api, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value> }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize }
 impl App {
     fn new(api: Api) -> Self { Self { api, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new() } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0 } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -101,9 +101,12 @@ impl App {
         self.ai_history.clear();
         let mut sid = String::new();
         if let Ok(v) = self.api.get("/api/ai/sessions") {
-            if let Some(s) = v.get("sessions").and_then(|x| x.as_array()).and_then(|a| a.first()) {
-                sid = s.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                self.ai_title = s.get("title").and_then(|x| x.as_str()).unwrap_or("AI 助手").to_string();
+            if let Some(arr) = v.get("sessions").and_then(|x| x.as_array()) {
+                if self.ai_index >= arr.len() { self.ai_index = 0; }
+                if let Some(s) = arr.get(self.ai_index) {
+                    sid = s.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    self.ai_title = s.get("title").and_then(|x| x.as_str()).unwrap_or("AI 助手").to_string();
+                }
             }
         }
         self.ai_session = sid.clone();
@@ -129,10 +132,16 @@ impl App {
                 self.ai_title = "Rust 新会话".into();
                 self.ai_history.clear();
                 self.ai_events.clear();
+                self.ai_index = 0;
                 self.message = "已新建会话".into();
             }
             Err(e) => self.message = format!("新建会话失败：{e}"),
         }
+    }
+    fn switch_session(&mut self) {
+        self.ai_index = self.ai_index.saturating_add(1);
+        self.load_ai();
+        self.message = format!("切换到会话：{}", self.ai_title);
     }
     fn open(&mut self, idx: usize) {
         if let Some(name) = self.apps.get(idx) {
@@ -299,6 +308,7 @@ fn main() -> io::Result<()> {
                     KeyCode::Esc => { app.mode = "apps"; app.message.clear(); }
                     KeyCode::Enter => app.send_ai(),
                     KeyCode::Char('n') if k.modifiers.contains(KeyModifiers::CONTROL) => app.new_session(),
+                    KeyCode::Char('s') if k.modifiers.contains(KeyModifiers::CONTROL) => app.switch_session(),
                     KeyCode::Backspace => { app.ai_input.pop(); }
                     KeyCode::Char(c) => app.ai_input.push(c),
                     _ => {}
