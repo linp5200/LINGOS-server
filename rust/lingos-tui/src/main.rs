@@ -108,10 +108,10 @@ enum AiUpdate { Progress(Vec<serde_json::Value>), Done(String), Error(String) }
 
 struct App { api: Api, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_editing: bool, settings_edit_value: String }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String }
 impl App {
     fn new(api: Api) -> Self { Self { api, ai_busy: false, ai_rx: None, ai_pending_text: String::new(), apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_editing: false, settings_edit_value: String::new() } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -355,6 +355,9 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 lines.push(Line::styled(format!("AI：{}", a), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)));
                 lines.push(Line::raw(""));
             }
+            if app.renaming {
+                lines.push(Line::styled(format!("重命名：{}_  (Enter 保存 / Esc 取消)", app.rename_value), Style::default().fg(Color::Cyan)));
+            }
             if app.ai_busy {
                 let user = format!("你：{}", app.ai_pending_text);
                 let pad = w.saturating_sub(user.chars().count());
@@ -563,6 +566,22 @@ fn main() -> io::Result<()> {
                 continue;
             }
             if app.mode == "ai" {
+                if app.renaming {
+                    match k.code {
+                        KeyCode::Esc => { app.renaming = false; app.rename_value.clear(); }
+                        KeyCode::Enter => {
+                            let body = serde_json::json!({"title": app.rename_value.trim()});
+                            match app.api.post(&format!("/api/ai/sessions/{}/rename", app.ai_session), body) {
+                                Ok(_) => { app.ai_title = app.rename_value.trim().to_string(); app.renaming = false; app.message = "会话已重命名".into(); }
+                                Err(e) => { app.message = format!("重命名失败：{e}"); }
+                            }
+                        }
+                        KeyCode::Backspace => { app.rename_value.pop(); }
+                        KeyCode::Char(c) => app.rename_value.push(c),
+                        _ => {}
+                    }
+                    continue;
+                }
                 match k.code {
                     KeyCode::Esc => { app.mode = "apps"; app.message.clear(); }
                     KeyCode::Enter => app.send_ai(),
@@ -571,6 +590,7 @@ fn main() -> io::Result<()> {
                     KeyCode::Char('o') if k.modifiers.contains(KeyModifiers::CONTROL) => app.cycle_model(),
                     KeyCode::Char('t') if k.modifiers.contains(KeyModifiers::CONTROL) => app.cycle_thinking(),
                     KeyCode::Char('d') if k.modifiers.contains(KeyModifiers::CONTROL) => app.delete_session(),
+                    KeyCode::Char('r') if k.modifiers.contains(KeyModifiers::CONTROL) => { app.rename_value = app.ai_title.clone(); app.renaming = true; }
                     KeyCode::Backspace => { app.ai_input.pop(); }
                     KeyCode::Char(c) => app.ai_input.push(c),
                     _ => {}
