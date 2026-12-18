@@ -88,10 +88,10 @@ impl Api {
 
 struct App { api: Api, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String> }
 impl App {
     fn new(api: Api) -> Self { Self { api, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0 } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -184,11 +184,26 @@ impl App {
             Err(e) => self.message = format!("MCP 操作失败：{e}"),
         }
     }
+    fn load_info(&mut self, path: &str, mode: &'static str) {
+        self.info.clear();
+        match self.api.get(path) {
+            Ok(v) => self.info.push(String::from("读取成功")),
+            Err(e) => self.info.push(format!("读取失败：{e}")),
+        }
+        if let Some(v) = self.api.get(path).ok() {
+            let pretty = serde_json::to_string_pretty(&v).unwrap_or_default();
+            self.info = pretty.lines().take(200).map(str::to_string).collect();
+        }
+        self.mode = mode;
+    }
     fn open(&mut self, idx: usize) {
         if let Some(name) = self.apps.get(idx) {
             self.selected = idx;
             if name.contains("AI") { self.load_ai(); }
             else if name.contains("MCP") { self.load_mcp(); }
+            else if name.contains("设备") { self.load_info("/api/devices", "devices"); }
+            else if name.contains("系统") { self.load_info("/api/diagnostics", "system"); }
+            else if name.contains("设置") { self.load_info("/api/settings", "settings"); }
             else { self.message = format!("原型：打开 {}（Rust 页面迁移中）", name); }
         }
     }
@@ -264,6 +279,14 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let input = Paragraph::new(format!("› {}", app.ai_input)).wrap(Wrap { trim: false })
                 .block(Block::default().borders(Borders::ALL).title(" 输入 · Enter 发送 · Esc 返回 "));
             f.render_widget(input, chunks[2]);
+            return;
+        }
+        if app.mode == "devices" || app.mode == "system" || app.mode == "settings" {
+            let title = match app.mode { "devices" => "设备（只读原型）", "system" => "系统诊断（只读原型）", _ => "设置（只读原型）" };
+            let body = Paragraph::new(app.info.join("\n")).wrap(Wrap { trim: false })
+                .block(Block::default().borders(Borders::ALL).title(format!(" {} · Esc 返回 ", title)));
+            f.render_widget(body, chunks[1]);
+            f.render_widget(Paragraph::new("Rust 原型：当前只读；编辑与审批仍需继续迁移").block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
         if app.mode == "mcp" {
@@ -362,6 +385,10 @@ fn main() -> io::Result<()> {
         draw(&mut terminal, &mut app);
         if let Event::Key(k) = event::read()? {
             if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') { break; }
+            if app.mode == "devices" || app.mode == "system" || app.mode == "settings" {
+                if k.code == KeyCode::Esc { app.mode = "apps"; app.message.clear(); }
+                continue;
+            }
             if app.mode == "mcp" {
                 match k.code {
                     KeyCode::Esc => { app.mode = "apps"; app.message.clear(); }
