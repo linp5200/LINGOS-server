@@ -173,11 +173,8 @@ install_dsh_npm() {
   ensure_node "$nver" || die "Node $nver 不可用，无法安装 DSH"
   mkdir -p "$base/npm" "$base/home" "$base/bin" "$ROOT/etc"
   log "npm install $spec"
-  if [ -n "${LINGOS_NPM_REGISTRY:-}" ]; then
-    (cd "$base/npm" && "$NPM_BIN" install --no-audit --no-fund --registry "$LINGOS_NPM_REGISTRY" "$spec") || die "DSH npm 安装失败"
-  else
-    (cd "$base/npm" && "$NPM_BIN" install --no-audit --no-fund "$spec") || die "DSH npm 安装失败"
-  fi
+  local reg="${LINGOS_NPM_REGISTRY:-https://registry.npmmirror.com}"
+  (cd "$base/npm" && "$NPM_BIN" install --no-audit --no-fund --prefer-offline --omit=optional --registry "$reg" "$spec") || die "DSH npm 安装失败"
   cat > "$base/bin/dsh" <<WRAP
 #!/bin/sh
 exec "$NODE_BIN" "$base/npm/node_modules/@deepseek-ai/dsh/lib/bin.js" "\$@"
@@ -323,6 +320,24 @@ if [ "${DSH_REUSED:-0}" != "1" ] && [ -n "$DSH_URL" ]; then
   mkdir -p "$ROOT/state/dsh"
   tar -xzf "$DSH_ASSET" -C "$ROOT/state/dsh"
   log "DSH runtime 安装到 $ROOT/state/dsh"
+fi
+# The package install may replace/prune state; verify DSH after the whole
+# LINGOS package is in place, and reinstall it after package extraction if
+# its npm tree disappeared.
+if [ -z "$DSH_URL" ] && [ "${DSH_REUSED:-0}" != "1" ]; then
+  if [ ! -f "$ROOT/state/dsh/npm/node_modules/@deepseek-ai/dsh/lib/bin.js" ]; then
+    log "检测到 DSH npm 文件在安装包展开后丢失，重新安装 DSH"
+    read -r DSH_NODE DSH_SDK DSH_NPM < <(python3 - "$MANIFEST" "$DSH_VER" <<'PY'
+import json,sys
+m=json.load(open(sys.argv[1])); d=m.get('dsh',{}); v=sys.argv[2]
+print(d.get('node',{}).get(v,'22.23.2'), d.get('sdk',{}).get(v,'0.2.1rc2'), d.get('npm',{}).get(v,'@deepseek-ai/dsh@'+v))
+PY
+)
+    install_dsh_npm "$DSH_VER" "$DSH_NODE" "$DSH_SDK" "$DSH_NPM" || die "DSH 重装失败"
+  fi
+fi
+if [ "${DSH_REUSED:-0}" != "1" ] && ! dsh_existing_ok "$DSH_VER"; then
+  die "DSH ${DSH_VER} 安装后不可用；请检查 npm/Node 或使用 DSH 预构建 runtime"
 fi
 if [ -f "$ROOT/patch_dsh_stream.py" ]; then
   SDK_JS="$ROOT/state/dsh/npm/node_modules/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js"
