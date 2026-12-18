@@ -88,10 +88,10 @@ impl Api {
 
 struct App { api: Api, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize }
 impl App {
     fn new(api: Api) -> Self { Self { api, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, mcp_pending: Vec::new(), mcp_selected: 0 } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0 } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -99,6 +99,12 @@ impl App {
     }
     fn load_ai(&mut self) {
         self.ai_history.clear();
+        if let Ok(v) = self.api.get("/api/settings") {
+            if let Some(s) = v.get("settings") {
+                if let Some(m) = s.get("ai_model").and_then(|x| x.as_str()) { self.ai_model = m.to_string(); }
+                if let Some(t) = s.get("ai_thinking_mode").and_then(|x| x.as_str()) { self.ai_thinking = t.to_string(); }
+            }
+        }
         let mut sid = String::new();
         if let Ok(v) = self.api.get("/api/ai/sessions") {
             if let Some(arr) = v.get("sessions").and_then(|x| x.as_array()) {
@@ -124,6 +130,22 @@ impl App {
             }
         }
         self.mode = "ai";
+    }
+    fn cycle_model(&mut self) {
+        self.ai_model = if self.ai_model == "deepseek-v4-flash" { "deepseek-v4-pro".into() } else { "deepseek-v4-flash".into() };
+        match self.api.post("/api/settings", serde_json::json!({"ai_model": self.ai_model})) {
+            Ok(_) => self.message = format!("模型：{}", self.ai_model),
+            Err(e) => self.message = format!("模型保存失败：{e}"),
+        }
+    }
+    fn cycle_thinking(&mut self) {
+        let modes = ["auto", "off", "low", "high"];
+        let i = modes.iter().position(|m| *m == self.ai_thinking).unwrap_or(0);
+        self.ai_thinking = modes[(i + 1) % modes.len()].to_string();
+        match self.api.post("/api/settings", serde_json::json!({"ai_thinking_mode": self.ai_thinking})) {
+            Ok(_) => self.message = format!("思考强度：{}", self.ai_thinking),
+            Err(e) => self.message = format!("思考强度保存失败：{e}"),
+        }
     }
     fn new_session(&mut self) {
         match self.api.post("/api/ai/sessions", serde_json::json!({"title": "Rust 新会话"})) {
@@ -214,7 +236,8 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         f.render_widget(header, chunks[0]);
         if app.mode == "ai" {
             let w = chunks[1].width.saturating_sub(4) as usize;
-            let mut lines: Vec<Line> = vec![Line::styled(format!("✧ {}", if app.ai_title.is_empty() { "AI 助手" } else { &app.ai_title }), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Line::raw("")];
+            let mut lines: Vec<Line> = vec![Line::styled(format!("✧ {}", if app.ai_title.is_empty() { "AI 助手" } else { &app.ai_title }), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Line::styled(format!("模型 {} · 思考 {}  （Ctrl-O 切换模型，Ctrl-T 切换思考）", app.ai_model, app.ai_thinking), Style::default().fg(Color::DarkGray)), Line::raw("")];
             let total = app.ai_history.len();
             for (i, (q, a)) in app.ai_history.iter().enumerate() {
                 let user = format!("你：{}", q);
@@ -356,6 +379,8 @@ fn main() -> io::Result<()> {
                     KeyCode::Enter => app.send_ai(),
                     KeyCode::Char('n') if k.modifiers.contains(KeyModifiers::CONTROL) => app.new_session(),
                     KeyCode::Char('s') if k.modifiers.contains(KeyModifiers::CONTROL) => app.switch_session(),
+                    KeyCode::Char('o') if k.modifiers.contains(KeyModifiers::CONTROL) => app.cycle_model(),
+                    KeyCode::Char('t') if k.modifiers.contains(KeyModifiers::CONTROL) => app.cycle_thinking(),
                     KeyCode::Backspace => { app.ai_input.pop(); }
                     KeyCode::Char(c) => app.ai_input.push(c),
                     _ => {}
