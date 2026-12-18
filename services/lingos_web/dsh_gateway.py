@@ -407,6 +407,16 @@ def _assistant_text(event) -> str:
     return "".join(parts).strip()
 
 
+def _assistant_has_tool_call(event) -> bool:
+    data = event.get("data") if isinstance(event, dict) else {}
+    if not isinstance(data, dict):
+        return False
+    message = data.get("message") if isinstance(data.get("message"), dict) else data
+    content = message.get("content") if isinstance(message, dict) else None
+    return isinstance(content, list) and any(
+        isinstance(block, dict) and block.get("type") == "tool-call" for block in content)
+
+
 def _assistant_reasoning(event) -> str:
     data = event.get("data") if isinstance(event, dict) else {}
     if not isinstance(data, dict):
@@ -485,7 +495,8 @@ def _progress_event(notification, calls: dict):
             args = json.dumps(_scrub_args(parsed), ensure_ascii=False)[:500]
         except Exception:
             args = str(raw_args or "")[:300]
-        return {"kind": "tool", "tool": name, "args": args,
+        why = str(calls.get("_why") or "")
+        return {"kind": "tool", "tool": name, "args": args, "why": why,
                 "text": "正在" + _tool_label(name) + "…"}
     if kind == "tool/result":
         message = data.get("message") if isinstance(data.get("message"), dict) else {}
@@ -506,6 +517,12 @@ def _progress_event(notification, calls: dict):
     if kind == "assistant/message":
         text = _assistant_text(event)
         reasoning = _assistant_reasoning(event)
+        if _assistant_has_tool_call(event):
+            why = (text or reasoning).strip()[:300]
+            if why:
+                calls["_why"] = why
+                return {"kind": "why", "text": why}
+            return None
         if text or reasoning:
             return {"kind": "message", "text": text[:300], "reasoning": reasoning[:800]}
     return None

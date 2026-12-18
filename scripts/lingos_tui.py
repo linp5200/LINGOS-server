@@ -424,6 +424,24 @@ def _clip(text: str, width: int) -> str:
     return "".join(out)
 
 
+def _touch_supported() -> bool:
+    raw = str(os.environ.get("LINGOS_TUI_INPUT") or "").strip().lower()
+    if raw in ("touch", "click", "mouse"):
+        return True
+    if raw in ("text", "keys", "keyboard"):
+        return False
+    if os.environ.get("LINGOS_TUI_TOUCH") == "0":
+        return False
+    if os.environ.get("LINGOS_TUI_TOUCH") == "1":
+        return True
+    if os.environ.get("WT_SESSION") or os.environ.get("TERMUX_VERSION"):
+        return True
+    tp = str(os.environ.get("TERM_PROGRAM") or "").lower()
+    term = str(os.environ.get("TERM") or "").lower()
+    return any(x in tp for x in ("iterm", "wezterm", "kitty", "ghostty", "vscode")) or any(
+        x in term for x in ("kitty", "wezterm", "sixel", "xterm-kitty"))
+
+
 _TOOL_GROUPS = (
     ("视觉", ("look_", "recordings")),
     ("听觉", ("listen_", "audio")),
@@ -509,6 +527,10 @@ class Tui:
         self.ai_events: list = []
         self.ai_stream_text = ""
         self.ai_stream_reasoning = ""
+        self.ai_input_text = ""
+        self.ai_input_active = False
+        self.ai_attachments: list = []
+        self.input_mode = "touch" if _touch_supported() else "text"
         self.ai_event_expanded: set = set()
         self.ai_config: dict = {}
         self.ai_session_id = ""
@@ -1245,7 +1267,8 @@ class Tui:
                     group = _tool_group(tool)
                     if kind == "tool":
                         label = "[工具·" + group + "] " + tool
-                        body = "参数 " + str(ev.get("args") or "{}")
+                        why = str(ev.get("why") or "")
+                        body = (("说明：" + why + "  ") if why else "") + "参数 " + str(ev.get("args") or "{}")
                     else:
                         label = "[完成·" + group + "] " + tool
                         body = "返回 " + str(ev.get("result") or ev.get("text") or "")
@@ -1363,8 +1386,13 @@ class Tui:
         height, width = self.screen.getmaxyx()
         self._header(width)
         page = self._actual_page()
-        self._content(page, 2, 2, max(1, width - 4), max(1, height - 4))
-        self._footer(height, width)
+        if page == "ai":
+            composer_h = 3 if self.input_mode == "touch" else 2
+            self._content(page, 2, 2, max(1, width - 4), max(1, height - 2 - composer_h))
+            self._ai_composer(height, width)
+        else:
+            self._content(page, 2, 2, max(1, width - 4), max(1, height - 4))
+            self._footer(height, width)
         self.screen.refresh()
 
     def _switch(self, index: int):
@@ -2648,10 +2676,59 @@ class Tui:
         if self.ai_busy:
             self._set("AI 处理中…")
             return
-        text = self._prompt("> 输入消息: ")
-        if not text:
+        if not self.ai_input_active:
+            self.ai_input_active = True
+            self._set("")
             return
+        self._ai_send_input()
+
+    def _ai_focus_input(self):
+        if self.ai_busy:
+            self._set("AI 处理中…")
+            return
+        self.ai_input_active = True
+        self._set("")
+
+    def _ai_send_input(self):
+        text = self.ai_input_text.strip()
+        if not text:
+            self._set("输入不能为空")
+            return
+        self.ai_input_active = False
+        self.ai_input_text = ""
+        if text.startswith("/"):
+            cmd, _, arg = text.partition(" ")
+            arg = arg.strip()
+            if cmd in ("/new", "/sessions", "/config", "/help"):
+                if cmd == "/new":
+                    self._ai_session_new()
+                elif cmd == "/sessions":
+                    self._ai_show_sessions()
+                elif cmd == "/config":
+                    self._ai_config()
+                else:
+                    self._set("指令：/new /sessions /config /file <path> /image <path> /tools /help")
+                return
+            if cmd == "/file":
+                self._ai_attach_file(arg)
+                return
+            if cmd == "/image":
+                self._ai_attach_image(arg)
+                return
+            if cmd == "/tools":
+                text = "请列出你当前可用的全部工具，按分类说明。"
+            elif cmd == "/clear":
+                self._set("输入已清空；历史会话不会被删除")
+                return
+        prefix = ""
+        for att in self.ai_attachments:
+            if att.get("kind") == "image":
+                prefix += "[引用图片: " + str(att.get("path") or "") + "]\n"
+            else:
+                prefix += "[引用文件: " + str(att.get("path") or "") + "]\n" + str(att.get("content") or "")[:12000] + "\n"
+        self.ai_attachments = []
         self.ai_user_text = text
+        text = (prefix + text).strip()
         self.ai_progress = []
         self.ai_events = []
         self.ai_stream_text = ""
@@ -2664,6 +2741,100 @@ class Tui:
         gen = self.ai_generation
         self._set("AI 处理中…")
         threading.Thread(target=self._ai_worker, args=(text, self.ai_queue, gen), daemon=True).start()
+
+    def _ai_attach_file(self, path: str = ""):
+        if not path:
+            path = self._prompt("引用文件路径（如 docs/README.md）: ")
+        path = str(path or "").strip().lstrip("/")
+        if not path:
+            return
+        try:
+            data = self.client.get("/api/fs/read?path=" + quote(path, safe=""))
+            content = str(data.get("content") or "")
+            self.ai_attachments.append({"kind": "file", "path": path, "content": content[:12000]})
+            self._set("已引用文件：" + path + "（发送时附上）")
+        except ApiError as exc:
+            self._set(error=exc.message)
+        self.ai_input_active = True
+
+    def _ai_attach_image(self, path: str = ""):
+        if not path:
+            path = self._prompt("引用图片路径（如 /photos/door.jpg）: ")
+        path = str(path or "").strip().lstrip("/")
+        if not path:
+            return
+        self.ai_attachments.append({"kind": "image", "path": path})
+        self._set("已引用图片：" + path + "（发送时作为路径引用）")
+        self.ai_input_active = True
+
+    def _ai_input_key(self, key) -> bool:
+        if key in ("\n", "\r", curses.KEY_ENTER):
+            self._ai_send_input()
+            return True
+        if key == "\x1b":
+            self.ai_input_active = False
+            self._set("")
+            return True
+        if key in (curses.KEY_BACKSPACE, 127, "\b"):
+            self.ai_input_text = self.ai_input_text[:-1]
+            return True
+        if key == curses.KEY_LEFT:
+            return True
+        if key == curses.KEY_RIGHT:
+            return True
+        if key == "\x15":
+            self.ai_input_text = ""
+            return True
+        if isinstance(key, str) and key == "@" and not self.ai_input_text:
+            self._ai_attach_file()
+            return True
+        if isinstance(key, str) and key == "#" and not self.ai_input_text:
+            self._ai_attach_image()
+            return True
+        if isinstance(key, str) and len(key) == 1 and ord(key) >= 32:
+            self.ai_input_text += key
+            return True
+        return False
+
+    def _ai_composer(self, height: int, width: int):
+        touch = self.input_mode == "touch"
+        h = 3 if touch else 2
+        top = height - h
+        text = self.ai_input_text or "输入消息…  / 指令  @ 文件  # 图片"
+        line = "› " + text
+        if len(line) > width - 2:
+            line = "› " + text[-(max(1, width - 4)):]
+        self._put(top, 0, line, width, self._color(1))
+        self._hit(top, 0, width, 1, self._ai_focus_input)
+        if touch:
+            hint = "/ 指令   @ 文件   # 图片       Enter 发送   Esc 返回"
+            self._put(top + 1, 0, hint, width, self._color(2))
+            for needle, handler in (("/ 指令", self._ai_show_commands), ("@ 文件", self._ai_attach_file),
+                                    ("# 图片", self._ai_attach_image)):
+                pos = hint.find(needle)
+                if pos >= 0:
+                    self._hit(top + 1, pos, len(needle), 1, handler)
+        status = ""
+        if self.error:
+            status = "错误：" + self.error
+        elif self.message:
+            status = self.message
+        elif self.ai_busy:
+            status = "AI 处理中…  Esc 取消  ^T " + ("切换键盘" if touch else "切换触摸")
+        else:
+            status = ("触摸模式  ^T 切换键盘  ·  " if touch else "键盘模式  ^T 切换触摸  ·  ") + "Enter 输入  c 配置  s 会话"
+        if self.ai_input_text.startswith("/"):
+            status = "指令 · /new /sessions /config /file <path> /image <path> /tools /help"
+        self._put(height - 1, 0, status, width, self._color(3 if self.error else 2))
+
+    def _ai_show_commands(self):
+        self.ai_input_active = True
+        self.ai_input_text = "/"
+        self._set("")
+
+    def _ai_toggle_mode(self):
+        self.input_mode = "text" if self.input_mode == "touch" else "touch"
+        self._set("输入模式：" + ("触摸" if self.input_mode == "touch" else "键盘"))
 
     def _ai_worker(self, text: str, q, gen: int):
         def emit(kind, payload):
@@ -2769,6 +2940,11 @@ class Tui:
                 continue
             if self.session_expired:
                 return "reauth"
+            if key == "\x14":
+                self._ai_toggle_mode()
+                continue
+            if self._actual_page() == "ai" and self.ai_input_active and self._ai_input_key(key):
+                continue
             if key in ("q", "\x03"):
                 return "quit"
             if key == "M":
