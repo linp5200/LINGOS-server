@@ -70,9 +70,31 @@ jobs:
           name: LINGOS-${{ matrix.arch }}
           path: dist/*.tar.gz
 
+
+  rust-tui:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Rust TUI
+        run: cargo build --release --manifest-path rust/lingos-tui/Cargo.toml
+      - name: Upload Rust TUI
+        uses: actions/upload-artifact@v4
+        with:
+          name: lingos-tui-${{ matrix.arch }}
+          path: rust/lingos-tui/target/release/lingos-tui
+
   # 【0.2.1 修复】Release 独立 job——等双架构 build 完成统一上传（防并发竞态）
   release:
-    needs: build
+    needs: [build, rust-tui]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-22.04
     steps:
@@ -80,7 +102,7 @@ jobs:
       - name: 下载全部架构产物
         uses: actions/download-artifact@v4
         with:
-          pattern: 'LINGOS-*'
+          pattern: '*'
           path: /tmp/artifacts
 
       - name: 整理 Release 文件
@@ -88,10 +110,12 @@ jobs:
           mkdir -p /tmp/release_files
           # 每个架构 artifact 独立子目录——find 收集全部 tar.gz（避免 merge 覆盖）
           find /tmp/artifacts -name '*.tar.gz' -exec cp -n {} /tmp/release_files/ \;
+          find /tmp/artifacts -name 'lingos-tui' -type f -exec cp -n {} /tmp/release_files/lingos-tui-$(basename $(dirname {})) \;
+          for f in /tmp/release_files/lingos-tui-*; do [ -f "$f" ] && chmod +x "$f"; done
           VERSION="${GITHUB_REF_NAME#v}"
           sed "s/^VERSION=.*/VERSION=\"${VERSION}\"/" scripts/install-lingos.sh > /tmp/release_files/install-lingos.sh
           chmod +x /tmp/release_files/install-lingos.sh
-          (cd /tmp/release_files && sha256sum *.tar.gz > SHA256SUMS.txt)
+          (cd /tmp/release_files && sha256sum *.tar.gz lingos-tui-* > SHA256SUMS.txt)
           python3 scripts/gen_release_manifest.py /tmp/release_files "$VERSION" \
             "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
           ls -la /tmp/release_files/
@@ -102,6 +126,7 @@ jobs:
         with:
           files: |
             /tmp/release_files/*.tar.gz
+            /tmp/release_files/lingos-tui-*
             /tmp/release_files/install-lingos.sh
             /tmp/release_files/SHA256SUMS.txt
             /tmp/release_files/lingos-release.json
