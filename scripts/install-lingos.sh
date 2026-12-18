@@ -173,14 +173,22 @@ install_dsh_npm() {
   ensure_node "$nver" || die "Node $nver 不可用，无法安装 DSH"
   mkdir -p "$base/npm" "$base/home" "$base/bin" "$ROOT/etc"
   log "npm install $spec"
-  (cd "$base/npm" && "$NPM_BIN" install --no-audit --no-fund "$spec") || die "DSH npm 安装失败"
+  if [ -n "${LINGOS_NPM_REGISTRY:-}" ]; then
+    (cd "$base/npm" && "$NPM_BIN" install --no-audit --no-fund --registry "$LINGOS_NPM_REGISTRY" "$spec") || die "DSH npm 安装失败"
+  else
+    (cd "$base/npm" && "$NPM_BIN" install --no-audit --no-fund "$spec") || die "DSH npm 安装失败"
+  fi
   cat > "$base/bin/dsh" <<WRAP
 #!/bin/sh
 exec "$NODE_BIN" "$base/npm/node_modules/@deepseek-ai/dsh/lib/bin.js" "\$@"
 WRAP
   chmod 755 "$base/bin/dsh"
   if [ ! -x "$base/venv/bin/python" ]; then python3 -m venv "$base/venv"; fi
-  "$base/venv/bin/pip" install -q --no-cache-dir "deepseek-harness-sdk==${sver}" || die "Python SDK 安装失败"
+  if [ -n "${LINGOS_PIP_INDEX_URL:-}" ]; then
+    "$base/venv/bin/pip" install -q --no-cache-dir --index-url "$LINGOS_PIP_INDEX_URL" "deepseek-harness-sdk==${sver}" || die "Python SDK 安装失败"
+  else
+    "$base/venv/bin/pip" install -q --no-cache-dir "deepseek-harness-sdk==${sver}" || die "Python SDK 安装失败"
+  fi
   cat > "$ROOT/etc/lingos.env" <<ENV
 LINGOS_AI_ENGINE=dsh
 LINGOS_DSH_HOME=$base/home
@@ -203,6 +211,29 @@ dsh_existing_ok() { # dsh_existing_ok version
 
 [ "$(id -u)" = "0" ] || die "需要 root（或 Termux proot 内 root）"
 case "$(uname -m)" in aarch64|arm64) ARCH=aarch64;; x86_64|amd64) ARCH=x86_64;; *) die "不支持架构 $(uname -m)";; esac
+
+# Optional runtime dependencies used by camera/audio features.
+ensure_ffmpeg() {
+  command -v ffmpeg >/dev/null 2>&1 && return 0
+  if [ "${LINGOS_SKIP_SYSTEM_DEPS:-0}" = "1" ]; then
+    log "警告：未安装 ffmpeg（LINGOS_SKIP_SYSTEM_DEPS=1）；摄像头抽帧/录像帧功能不可用"
+    return 0
+  fi
+  if command -v apt-get >/dev/null 2>&1; then
+    log "安装运行时依赖 ffmpeg（apt-get）"
+    apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq ffmpeg >/dev/null 2>&1 || true
+  elif command -v dnf >/dev/null 2>&1; then
+    log "安装运行时依赖 ffmpeg（dnf）"
+    dnf install -y -q ffmpeg >/dev/null 2>&1 || true
+  elif command -v apk >/dev/null 2>&1; then
+    log "安装运行时依赖 ffmpeg（apk）"
+    apk add --no-cache ffmpeg >/dev/null 2>&1 || true
+  fi
+  if ! command -v ffmpeg >/dev/null 2>&1; then
+    log "警告：ffmpeg 仍未安装；摄像头抽帧/录像帧功能不可用，可稍后手动安装"
+  fi
+}
+ensure_ffmpeg
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 MANIFEST="$TMP/lingos-release.json"
@@ -293,6 +324,14 @@ if [ "${DSH_REUSED:-0}" != "1" ] && [ -n "$DSH_URL" ]; then
   tar -xzf "$DSH_ASSET" -C "$ROOT/state/dsh"
   log "DSH runtime 安装到 $ROOT/state/dsh"
 fi
+if [ -f "$ROOT/patch_dsh_stream.py" ]; then
+  SDK_JS="$ROOT/state/dsh/npm/node_modules/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js"
+  if [ -f "$SDK_JS" ]; then
+    LINGOS_DSH_SDK_SERVER_JS="$SDK_JS" python3 "$ROOT/patch_dsh_stream.py" || log "警告：DSH 流式补丁未应用；流式显示可能不可用"
+  else
+    log "未找到 DSH SDK JS（$SDK_JS），跳过流式补丁"
+  fi
+fi
 
 python3 - "$ROOT" "$LVER" "$PROFILE" "$TARGET_KIND" "$INTERACTIVE" <<'PYEOF_META'
 import json, os, sys, time
@@ -347,3 +386,4 @@ if [ "$DO_START" = "1" ]; then
 else
   log "未启动；启动：$ROOT/lingos start   查看状态：$ROOT/lingos status --offline"
 fi
+log "首次使用：启动后查看 $ROOT/run/setup_code 作为首次配置码；Web 首次登录会进入 Windows 式 OOBE。"

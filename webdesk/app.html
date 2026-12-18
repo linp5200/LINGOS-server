@@ -522,15 +522,19 @@ let helpReturn=null;
     gate.hidden=false;form.style.display='none';retry.style.display='block';gate.dataset.ready='1';
     title.textContent='无法连接';sub.textContent=msg;step.textContent='可重试';err.textContent='';
   }
+  async function maybeOobe(){
+    try{const r=await fetch('/api/oobe/status',{credentials:'same-origin'});if(r.ok){const d=await r.json();if(!d.done){location.href='/oobe';return true}}}catch{}
+    return false;
+  }
   async function boot(){
-    if(window.__LINGOS_LIVE__&&window.__LINGOS_LIVE__.auth){gate.hidden=true;gate.dataset.ready='1';setBgInert(false);maybeOnboard();return}
+    if(window.__LINGOS_LIVE__&&window.__LINGOS_LIVE__.auth){if(await maybeOobe())return;gate.hidden=true;gate.dataset.ready='1';setBgInert(false);maybeOnboard();return}
     gate.hidden=false;form.style.display='none';retry.style.display='none';sub.textContent='正在检查本机状态…';title.textContent='';step.textContent='';gate.dataset.ready='';
     try{
       const h=await fetch('/api/health',{credentials:'same-origin'}).then(r=>r.json());
       lanMode=!!h.lan;
       if(h.setup){setMode('setup');return}
       const me=await fetch('/api/me',{credentials:'same-origin'});
-      if(me.ok){gate.dataset.ready='1';gate.hidden=true;maybeOnboard();return}
+      if(me.ok){if(await maybeOobe())return;gate.dataset.ready='1';gate.hidden=true;maybeOnboard();return}
       setMode('login');
     }catch(e){fail('无法连接 LING OS 后端。请确认服务已启动，然后重试。')}
   }

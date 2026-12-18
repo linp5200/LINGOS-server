@@ -26,6 +26,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from ai_prompt import LINGOS_SYSTEM_PROMPT
+
 
 class DshGateway:
     def __init__(self, root: Path, harness_factory=None) -> None:
@@ -47,6 +49,12 @@ class DshGateway:
                 self.profile = "sdk"
         self.provider = os.environ.get("LINGOS_DSH_PROVIDER", "deepseek-official")
         self.model = os.environ.get("LINGOS_DSH_MODEL", "deepseek-v4-flash")
+        # LINGOS base persona lives in the DSH system prompt, not in the user turn.
+        self.system_prompt = os.environ.get("LINGOS_SYSTEM_PROMPT", LINGOS_SYSTEM_PROMPT)
+        # Fast by default; DSH advertises off/low/high/max. Adaptive escalation is
+        # handled by the caller when it can keep the same conversation context.
+        self.reasoning_effort = os.environ.get("LINGOS_DSH_REASONING_EFFORT", "off") or "off"
+        self.mcp_patch = os.environ.get("LINGOS_DSH_PATCH", "/LINGOS/dsh/lingos-mcp.patch.yml").strip()
         self.timeout = _float("LINGOS_DSH_TIMEOUT", 90.0, 10.0, 1800.0)
         self.start_timeout = _float("LINGOS_DSH_START_TIMEOUT", 180.0, 30.0, 600.0)
         self.turn_budget = _float("LINGOS_DSH_TURN_BUDGET", 240.0, 30.0, 1800.0)
@@ -127,6 +135,10 @@ class DshGateway:
                     cwd=str(self.root),
                     provider=self.provider,
                     model=self.model,
+                    reasoning_effort=self.reasoning_effort,
+                    env={"DSH_SYSTEM_PROMPT": self.system_prompt,
+                         "LINGOS_MCP_TOKEN": os.environ.get("LINGOS_MCP_TOKEN", "")},
+                    patches=((self.mcp_patch,) if self.mcp_patch and Path(self.mcp_patch).is_file() else ()),
                     initialize_timeout_seconds=self.start_timeout,
                     request_timeout_seconds=self.timeout,
                 )
@@ -184,22 +196,43 @@ class DshGateway:
             "last_error": self._last_error,
         }
 
-    def chat(self, text: str, session_id: str) -> dict:
-        if not self._ensure():
-            return {"ok": False, "code": "DSH_UNAVAILABLE", "message": self._last_error, "retryable": True}
+    def chat(self, text: str, session_id: str, on_progress=None, reasoning_effort=None,
+             fresh: bool = False, model: str = "") -> dict:
         text = str(text or "").strip()
         if not text:
             return {"ok": False, "code": "BAD_REQUEST", "message": "empty text"}
         requested = str(session_id or "default")[:160]
-        # Keep one DSH context per LING OS user instead of one shared admin
-        # context; otherwise two admins leak history and contend on one lock.
-        session_id = self._session_for(requested) if requested.startswith("dsh:") else requested
+        wanted = str(reasoning_effort or self.reasoning_effort or "off").strip() or "off"
+        wanted_model = str(model or self.model or "").strip() or self.model
+        # Hold the global lock while checking effort/model, rotating the runtime,
+        # creating the session and registering it active.  A concurrent request
+        # can therefore never slip between the active check and close().
+        with self._lock:
+            changed = wanted != self.reasoning_effort or wanted_model != self.model
+            if changed:
+                # DSH fixes effort/model per runtime. Never tear down a runtime
+                # with active turns; caller can retry, and Web replays context.
+                if self._active_sessions:
+                    return {"ok": False, "code": "DSH_BUSY", "message": "another chat is using DSH; retry", "retryable": True}
+                self.close()
+                self.reasoning_effort = wanted
+                self.model = wanted_model
+                self._requested_sessions.clear()
+                self._fail_until = 0.0
+                self._last_error = ""
+            if not self._ensure():
+                return {"ok": False, "code": "DSH_UNAVAILABLE", "message": self._last_error, "retryable": True}
+            if fresh:
+                self._requested_sessions.pop(requested, None)
+            # Keep one DSH context per LING OS user instead of one shared admin
+            # context; otherwise two admins leak history and contend on one lock.
+            session_id = self._session_for(requested) if requested.startswith("dsh:") else requested
+            self._active_sessions.add(session_id)
         lock = self._session_locks.setdefault(session_id, threading.Lock())
         if not lock.acquire(timeout=0.2):
             return {"ok": False, "code": "DSH_BUSY", "message": "session busy", "retryable": True}
         try:
             generation = self._generation
-            self._active_sessions.add(session_id)
             watchdog = threading.Timer(self.turn_budget, self._abort_runtime, args=(generation, session_id))
             watchdog.daemon = True
             watchdog.start()
@@ -207,12 +240,35 @@ class DshGateway:
             hard_watchdog.daemon = True
             hard_watchdog.start()
             timed_out = False
+            progress = []
+            calls = {}
+
+            def notify(notification):
+                event = _progress_event(notification, calls)
+                if event is None:
+                    return
+                if (event.get("kind") in ("delta", "delta_reasoning") and progress
+                        and progress[-1].get("kind") == event.get("kind")):
+                    progress[-1] = {"kind": event.get("kind"),
+                                    "text": str(progress[-1].get("text") or "") + str(event.get("text") or ""),
+                                    "index": event.get("index")}
+                else:
+                    progress.append(event)
+                if len(progress) > 120:
+                    del progress[:-120]
+                if on_progress is not None:
+                    try:
+                        on_progress(event)
+                    except Exception:
+                        pass
+
             try:
-                result = self._harness.run(text, session_id=session_id)
+                result = self._harness.run(text, session_id=session_id, on_notification=notify)
             finally:
                 watchdog.cancel()
                 hard_watchdog.cancel()
-                self._active_sessions.discard(session_id)
+                with self._lock:
+                    self._active_sessions.discard(session_id)
                 timed_out = session_id in self._timed_out_sessions
                 self._timed_out_sessions.discard(session_id)
             if timed_out:
@@ -224,7 +280,7 @@ class DshGateway:
                     and "already exists" in str(getattr(result, "final_response", "") or "")):
                 session_id = self._new_session_id()
                 self._requested_sessions[requested] = session_id
-                result = self._harness.run(text, session_id=session_id)
+                result = self._harness.run(text, session_id=session_id, on_notification=notify)
             reason = result.finish_reason
             if reason != "completed":
                 err = _last_error_event(result.events)
@@ -234,13 +290,18 @@ class DshGateway:
                     "message": err or "DSH turn failed",
                     "retryable": False,
                     "session_id": session_id,
+                    "progress": progress,
                 }
+            reply = result.final_response
             return {
                 "ok": True,
-                "reply": result.final_response,
+                "reply": reply,
                 "reason": reason,
                 "session_id": session_id,
                 "events": len(result.events),
+                "progress": progress,
+                "reasoning_effort": self.reasoning_effort,
+                "model": self.model,
             }
         except Exception as exc:  # noqa: BLE001
             name = type(exc).__name__
@@ -313,6 +374,141 @@ def _safe_error(exc: BaseException) -> str:
     text = re.sub(r"Bearer\s+\S+", "Bearer ***", text)
     text = re.sub(r"(?i)((?:DEEPSEEK|OPENAI|OLLAMA|ANTHROPIC|GEMINI)_API_KEY\s*=\s*)\S+", r"\1***", text)
     return text
+
+
+TOOL_LABELS = {
+    "mcp__lingos__lingos_devices_list": "读取设备",
+    "mcp__lingos__lingos_security_status": "检查安防",
+    "mcp__lingos__lingos_events_recent": "读取最近事件",
+    "mcp__lingos__lingos_c_status": "读取系统状态",
+    "mcp__lingos__lingos_c_events": "读取系统事件",
+    "mcp__lingos__lingos_device_control_request": "提交设备操作请求",
+    "bash": "执行系统命令",
+    "sys_command": "执行系统命令",
+}
+
+
+def _tool_label(name: str) -> str:
+    return TOOL_LABELS.get(str(name or ""), "调用工具")
+
+
+def _assistant_text(event) -> str:
+    data = event.get("data") if isinstance(event, dict) else {}
+    if not isinstance(data, dict):
+        return ""
+    message = data.get("message") if isinstance(data.get("message"), dict) else data
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return ""
+    parts = []
+    for block in content:
+        if isinstance(block, dict) and block.get("type") == "text":
+            parts.append(str(block.get("text") or ""))
+    return "".join(parts).strip()
+
+
+def _assistant_reasoning(event) -> str:
+    data = event.get("data") if isinstance(event, dict) else {}
+    if not isinstance(data, dict):
+        return ""
+    message = data.get("message") if isinstance(data.get("message"), dict) else data
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return ""
+    parts = []
+    for block in content:
+        if isinstance(block, dict) and block.get("type") == "reasoning":
+            parts.append(str(block.get("text") or ""))
+    return "".join(parts).strip()
+
+
+def _scrub_args(value, depth: int = 0):
+    if depth > 3:
+        return "..."
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            key = str(k).lower()
+            if any(x in key for x in ("password", "passwd", "token", "secret", "api_key", "apikey", "auth", "cookie", "credential")):
+                out[str(k)] = "***"
+            else:
+                out[str(k)] = _scrub_args(v, depth + 1)
+        return out
+    if isinstance(value, list):
+        return [_scrub_args(v, depth + 1) for v in value[:20]]
+    if isinstance(value, str):
+        return _safe_error_text(value)[:300]
+    return value
+
+
+def _safe_error_text(text: str) -> str:
+    text = str(text or "")
+    text = re.sub(r"(?:sk|dsk)-[A-Za-z0-9_-]+", "sk-***", text)
+    text = re.sub(r"Bearer\s+\S+", "Bearer ***", text)
+    text = re.sub(r"(?i)((?:DEEPSEEK|OPENAI|OLLAMA|ANTHROPIC|GEMINI)_API_KEY\s*=\s*)\S+", r"\1***", text)
+    text = re.sub(r"(?i)(token|password|passwd|secret|api_key|apikey)\s*[=:]\s*[^&\s,}]+", r"\1=***", text)
+    return text
+
+
+def _progress_event(notification, calls: dict):
+    """Convert a DSH notification into a small, safe progress event."""
+    if getattr(notification, "method", "") != "session.event":
+        return None
+    payload = getattr(notification, "payload", None)
+    payload = payload if isinstance(payload, dict) else {}
+    event = payload.get("event")
+    event = event if isinstance(event, dict) else {}
+    kind = str(event.get("type") or "")
+    data = event.get("data") if isinstance(event.get("data"), dict) else {}
+    if kind == "assistant/live":
+        frame = data.get("frame") if isinstance(data.get("frame"), dict) else {}
+        if frame.get("type") != "chunk":
+            return None
+        chunk = frame.get("chunk") if isinstance(frame.get("chunk"), dict) else {}
+        ctype = str(chunk.get("type") or "")
+        if ctype in ("text-delta", "reasoning-delta"):
+            text = str(chunk.get("text") or "")
+            if not text:
+                return None
+            return {"kind": "delta" if ctype == "text-delta" else "delta_reasoning",
+                    "text": text, "index": frame.get("index")}
+        return None
+    if kind == "tool/call":
+        cid = str(data.get("callId") or "")
+        name = str(data.get("name") or "")
+        if cid:
+            calls[cid] = name
+        raw_args = data.get("arguments")
+        args = ""
+        try:
+            parsed = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+            args = json.dumps(_scrub_args(parsed), ensure_ascii=False)[:500]
+        except Exception:
+            args = str(raw_args or "")[:300]
+        return {"kind": "tool", "tool": name, "args": args,
+                "text": "正在" + _tool_label(name) + "…"}
+    if kind == "tool/result":
+        message = data.get("message") if isinstance(data.get("message"), dict) else {}
+        source = message.get("source") if isinstance(message.get("source"), dict) else {}
+        cid = str(message.get("toolCallId") or source.get("callId") or "")
+        name = calls.get(cid, "")
+        parts = []
+        content = message.get("content")
+        if isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and block.get("type") == "text":
+                    parts.append(str(block.get("text") or ""))
+                elif isinstance(block, dict) and block.get("type") == "image":
+                    parts.append("[图像快照]")
+        result = _safe_error_text(" ".join(parts))[:600]
+        return {"kind": "tool_result", "tool": name, "result": result,
+                "text": "已完成" + _tool_label(name)}
+    if kind == "assistant/message":
+        text = _assistant_text(event)
+        reasoning = _assistant_reasoning(event)
+        if text or reasoning:
+            return {"kind": "message", "text": text[:300], "reasoning": reasoning[:800]}
+    return None
 
 
 def _last_error_event(events) -> str:

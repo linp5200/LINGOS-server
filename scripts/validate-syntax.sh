@@ -124,6 +124,48 @@ else
     note "无 lingos_cli 单测"
 fi
 
+note "== Cinnamon Shell =="
+if [ -f tests/test_cinnamon_shell.py ]; then
+    python3 tests/test_cinnamon_shell.py 2>/tmp/syntax.err || { bad "Cinnamon Shell 静态测试"; cat /tmp/syntax.err; }
+else
+    note "无 Cinnamon Shell 测试"
+fi
+
+note "== Open Source Support Check =="
+if [ -f tests/test_support_check.py ]; then
+    python3 tests/test_support_check.py 2>/tmp/syntax.err || { bad "开源移植支持检测测试"; cat /tmp/syntax.err; }
+else
+    note "无开源移植支持检测测试"
+fi
+
+note "== Init Registry =="
+if [ -f tests/test_lingos_init.py ]; then
+    python3 tests/test_lingos_init.py 2>/tmp/syntax.err || { bad "初始化清单测试"; cat /tmp/syntax.err; }
+else
+    note "无初始化清单测试"
+fi
+
+note "== AI Prompt =="
+if [ -f tests/test_ai_prompt.py ]; then
+    python3 tests/test_ai_prompt.py 2>/tmp/syntax.err || { bad "AI prompt/通道测试"; cat /tmp/syntax.err; }
+else
+    note "无 AI prompt 测试"
+fi
+
+note "== AI Router =="
+if [ -f tests/test_ai_router.py ]; then
+    python3 tests/test_ai_router.py 2>/tmp/syntax.err || { bad "AI provider 路由测试"; cat /tmp/syntax.err; }
+else
+    note "无 AI provider 路由测试"
+fi
+
+note "== Unified TUI =="
+if [ -f tests/test_lingos_tui.py ]; then
+    python3 tests/test_lingos_tui.py 2>/tmp/syntax.err || { bad "统一终端 Shell 测试"; cat /tmp/syntax.err; }
+else
+    note "无统一终端 Shell 测试"
+fi
+
 note "== Desktop Entry =="
 while IFS= read -r f; do
     head -1 "$f" | grep -q '^\[Desktop Entry\]' || bad "$f: 缺少 [Desktop Entry]"

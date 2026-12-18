@@ -997,5 +997,141 @@ class WebTest(unittest.TestCase):
         self.assertEqual(st, 400)
 
 
+    def test_22_mcp_http_jsonrpc(self):
+        """Streamable HTTP /mcp: bearer auth + initialize + tools/list."""
+        old = getattr(server.Handler, "mcp_token", "")
+        server.Handler.mcp_token = "mcp-http-test"
+        try:
+            headers = {"Authorization": "Bearer mcp-http-test"}
+            st, raw = self.req("POST", "/mcp", {
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                           "clientInfo": {"name": "phone-ai", "version": "1"}}},
+                extra_headers=headers)
+            self.assertEqual(st, 200)
+            body = json.loads(raw)
+            self.assertEqual(body["result"]["serverInfo"]["name"], "lingos-tools")
+            st, raw = self.req("POST", "/mcp", {"jsonrpc": "2.0", "id": 2,
+                                               "method": "tools/list"}, extra_headers=headers)
+            self.assertEqual(st, 200)
+            names = {t["name"] for t in json.loads(raw)["result"]["tools"]}
+            self.assertIn("lingos_devices_list", names)
+            st, _ = self.req("POST", "/mcp", {"jsonrpc": "2.0", "id": 3,
+                                              "method": "tools/list"})
+            self.assertEqual(st, 401)
+        finally:
+            server.Handler.mcp_token = old
+
+
+    def test_23_app_center_registry_and_uninstall(self):
+        """App Center: builtins + installed plugin metadata; admin-only uninstall."""
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        manifest = {"id": "demo.app", "name": "演示应用", "version": "0.1.0", "tui_page": "devices"}
+        st, _ = self.req("POST", "/api/plugins/import", {"manifest": manifest})
+        self.assertEqual(st, 200)
+        st, raw = self.req("GET", "/api/apps")
+        self.assertEqual(st, 200)
+        apps = json.loads(raw)["apps"]
+        self.assertTrue(any(a["id"] == "home" and a["builtin"] for a in apps))
+        item = next(a for a in apps if a.get("plugin_id") == "demo.app")
+        self.assertEqual(item["tui_page"], "devices")
+        self.assertTrue(item["installed"])
+        self.assertFalse(item["builtin"])
+        admin_cookie = WebTest.cookie
+        self.req("POST", "/api/login", {"username": "carol", "password": "carolpass123"})
+        st, _ = self.req("POST", "/api/plugins/uninstall", {"id": "demo.app"})
+        self.assertEqual(st, 403)
+        WebTest.cookie = admin_cookie
+        st, _ = self.req("POST", "/api/plugins/uninstall", {"id": "demo.app"})
+        self.assertEqual(st, 200)
+        st, raw = self.req("GET", "/api/apps")
+        self.assertFalse(any(a.get("plugin_id") == "demo.app" for a in json.loads(raw)["apps"]))
+        st, _ = self.req("POST", "/api/plugins/uninstall", {"id": "demo.app"})
+        self.assertEqual(st, 404)
+
+
+    def test_24_dsh_chat_voice_channel_and_speech(self):
+        """Voice channel reaches DSH as a channel tag; speech is capped."""
+        class VoiceGw:
+            enabled = True
+            def __init__(self):
+                self.prompts = []
+            def health(self):
+                return {"ready": True, "model_configured": True}
+            def chat(self, text, session_id):
+                self.prompts.append(text)
+                return {"ok": True, "reply": "好的，客厅灯已经关闭。"}
+
+        old = getattr(server.Handler, "dsh_gateway", None)
+        gw = VoiceGw()
+        try:
+            server.Handler.dsh_gateway = gw
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            st, raw = self.req("POST", "/api/chat", {"text": "关灯", "surface": "device", "input_mode": "voice"})
+            self.assertEqual(st, 200)
+            self.assertTrue(gw.prompts[0].startswith("[LINGOS通道: voice]"))
+            body = json.loads(raw)
+            self.assertEqual(body["speech"]["text"], "好的，客厅灯已经关闭。")
+            self.assertLessEqual(len(body["speech"]["text"]), 120)
+        finally:
+            server.Handler.dsh_gateway = old
+
+
+    def test_25_ai_session_crud_and_persistence(self):
+        """Persistent sessions: create/list/rename/chat/detail/delete."""
+        class SessionGw:
+            enabled = True
+            def health(self):
+                return {"ready": True, "model_configured": True}
+            def chat(self, text, session_id):
+                return {"ok": True, "reply": "会话回复：" + text}
+        old = getattr(server.Handler, "dsh_gateway", None)
+        try:
+            server.Handler.dsh_gateway = SessionGw()
+            self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+            st, raw = self.req("POST", "/api/ai/sessions", {"title": "测试会话"})
+            self.assertEqual(st, 200)
+            sid = json.loads(raw)["session_id"]
+            st, raw = self.req("POST", "/api/ai/sessions", {"title": "第二个"})
+            sid2 = json.loads(raw)["session_id"]
+            st, raw = self.req("GET", "/api/ai/sessions")
+            self.assertTrue(any(x["id"] == sid for x in json.loads(raw)["sessions"]))
+            st, _ = self.req("POST", "/api/ai/sessions/" + sid + "/rename", {"title": "改名"})
+            self.assertEqual(st, 200)
+            st, raw = self.req("POST", "/api/chat", {"text": "hello", "session_id": sid})
+            self.assertEqual(st, 200)
+            self.assertEqual(json.loads(raw)["session_id"], sid)
+            st, raw = self.req("GET", "/api/ai/sessions/" + sid)
+            msgs = json.loads(raw)["session"]["messages"]
+            self.assertEqual([m["role"] for m in msgs], ["user", "assistant"])
+            self.assertIn("会话回复", msgs[1]["text"])
+            st, _ = self.req("DELETE", "/api/ai/sessions/" + sid2)
+            self.assertEqual(st, 200)
+            st, _ = self.req("GET", "/api/ai/sessions/" + sid2)
+            self.assertEqual(st, 404)
+        finally:
+            server.Handler.dsh_gateway = old
+
+
+    def test_26_web_oobe_status_and_complete(self):
+        """Windows-style first-run config is shared by Web and TUI."""
+        for name in ("oobe.json", "tui_setup.json"):
+            try: (Path(self.tmp) / "state" / name).unlink()
+            except FileNotFoundError: pass
+        self.req("POST", "/api/login", {"username": "admin", "password": "testpass123"})
+        st, raw = self.req("GET", "/api/oobe/status")
+        self.assertEqual(st, 200)
+        self.assertFalse(json.loads(raw)["done"])
+        st, _ = self.req("POST", "/api/oobe/complete", {
+            "language": "zh", "display_name": "新家", "security_level": "L2", "weather_city": "Nanjing"})
+        self.assertEqual(st, 200)
+        st, raw = self.req("GET", "/api/oobe/status")
+        self.assertTrue(json.loads(raw)["done"])
+        self.assertTrue((Path(self.tmp) / "state" / "oobe.json").is_file())
+        self.assertEqual(self.store.setting_get("display_name"), "新家")
+        st, _ = self.req("GET", "/oobe")
+        self.assertEqual(st, 200)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

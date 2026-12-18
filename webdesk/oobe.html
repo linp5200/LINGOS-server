@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LING OS · 首次配置</title>
+<style>
+:root{--bg:#f7f8fa;--surface:#fff;--surface-2:#f1f3f5;--text:#0f1115;--text-2:#4b5563;--muted:#6b7280;--border:#d5dae2;--accent:#2563eb;--danger:#dc2626;--sans:Inter,"Noto Sans SC","PingFang SC","Segoe UI",system-ui,sans-serif}
+@media(prefers-color-scheme:dark){:root{--bg:#0f0f10;--surface:#202023;--surface-2:#2c2e32;--text:#f5f5f5;--text-2:#c2c6cc;--muted:#9ca3af;--border:#43454a;--accent:#7aaaff;--danger:#f87171}}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 var(--sans);display:grid;place-items:center;padding:20px}
+.card{width:min(560px,100%);background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:26px;box-shadow:0 12px 32px rgba(0,0,0,.08)}
+.brand{font-size:13px;font-weight:700;letter-spacing:.08em;color:var(--muted);margin-bottom:8px}
+h1{font-size:22px;margin:0 0 6px}p{margin:0 0 16px;color:var(--text-2);font-size:13px}
+.dots{display:flex;gap:6px;margin:0 0 18px}.dot{height:4px;flex:1;border-radius:99px;background:var(--surface-2)}.dot.on{background:var(--accent)}
+.step{display:none}.step.on{display:block}
+label{display:block;font-size:12px;font-weight:500;color:var(--text-2);margin:14px 0 6px}
+input,select{width:100%;height:44px;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--text);padding:0 11px;font:inherit;outline:none}
+input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.18)}
+.hint{font-size:12px;color:var(--muted);margin-top:6px}
+.actions{display:flex;justify-content:space-between;gap:10px;margin-top:22px}
+button{height:44px;padding:0 16px;border-radius:9px;border:1px solid var(--border);background:var(--surface);color:var(--text);font:inherit;cursor:pointer}
+button.primary{background:var(--text);color:var(--surface);border-color:var(--text)}button:disabled{opacity:.5;cursor:not-allowed}
+.err{color:var(--danger);font-size:12px;min-height:18px;margin-top:10px}
+.summary{font-size:13px;color:var(--text-2);line-height:1.8;background:var(--surface-2);border-radius:10px;padding:12px}
+@media(max-width:480px){.card{padding:20px}.actions{flex-direction:column-reverse}.actions button{width:100%}}
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="brand">LING OS</div>
+  <h1>首次配置</h1>
+  <p>像首次启动 Windows 一样，完成语言、家庭名称、安全等级和天气城市。</p>
+  <div class="dots" id="dots"></div>
+  <form id="form" novalidate>
+    <section class="step on" data-step="0">
+      <label for="language">语言 / Language</label>
+      <select id="language"><option value="zh">中文</option><option value="en">English</option></select>
+      <div class="hint">界面与语音默认语言。</div>
+    </section>
+    <section class="step" data-step="1">
+      <label for="display_name">设备 / 家庭名称</label>
+      <input id="display_name" maxlength="64" autocomplete="organization" placeholder="例如 我的家">
+      <div class="hint">最多 64 个字符。</div>
+    </section>
+    <section class="step" data-step="2">
+      <label for="security_level">安全等级</label>
+      <select id="security_level"></select>
+      <div class="hint">之后可在“安全”页修改。</div>
+    </section>
+    <section class="step" data-step="3">
+      <label for="weather_city">天气城市</label>
+      <input id="weather_city" maxlength="64" placeholder="例如 Nanjing">
+      <div class="hint">用于概览天气；可稍后在设置里修改。</div>
+    </section>
+    <section class="step" data-step="4">
+      <div class="summary" id="summary"></div>
+      <div class="hint">保存后进入 LING OS，此向导不会再次自动出现。</div>
+    </section>
+    <div class="err" id="err" role="alert"></div>
+    <div class="actions">
+      <button type="button" id="back">上一步</button>
+      <button type="button" class="primary" id="next">下一步</button>
+    </div>
+  </form>
+</main>
+<script>
+(async function(){
+  const form=document.getElementById('form'),back=document.getElementById('back'),next=document.getElementById('next'),
+        err=document.getElementById('err'),dots=document.getElementById('dots');
+  const fields={language:document.getElementById('language'),display_name:document.getElementById('display_name'),
+    security_level:document.getElementById('security_level'),weather_city:document.getElementById('weather_city')};
+  let step=0,levels=[];
+  async function init(){
+    try{
+      const r=await fetch('/api/oobe/status',{credentials:'same-origin'});
+      if(r.status===401||r.status===403){location.href='/';return}
+      if(!r.ok)throw new Error('无法读取配置状态');
+      const d=await r.json();
+      if(d.done){location.href='/';return}
+      const s=d.settings||{};
+      fields.language.value=s.language==='en'?'en':'zh';
+      fields.display_name.value=s.display_name||'LINGOS';
+      fields.weather_city.value=s.weather_city||'Shanghai';
+      levels=Array.isArray(d.levels)?d.levels:[{id:'L1',name:'标准'}];
+      const cur=(d.security&&d.security.level)||'L1';
+      fields.security_level.innerHTML=levels.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.id+' · '+(x.name||'')+' '+(x.description||''))+'</option>').join('');
+      fields.security_level.value=levels.some(x=>x.id===cur)?cur:levels[0].id;
+      for(let i=0;i<5;i++){const e=document.createElement('span');e.className='dot';dots.appendChild(e)}
+      render();
+    }catch(e){err.textContent=e.message||'加载失败'}
+  }
+  function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+  function render(){
+    document.querySelectorAll('.step').forEach(el=>el.classList.toggle('on',Number(el.dataset.step)===step));
+    [...dots.children].forEach((el,i)=>el.classList.toggle('on',i<=step));
+    back.style.visibility=step===0?'hidden':'visible';
+    next.textContent=step===4?'完成并进入':'下一步';
+    if(step===4){
+      const l=fields.language.value==='en'?'English':'中文';
+      const lv=levels.find(x=>x.id===fields.security_level.value)||{};
+      document.getElementById('summary').innerHTML='<b>确认配置</b><br>语言：'+esc(l)+'<br>家庭名称：'+esc(fields.display_name.value)+'<br>安全等级：'+esc(fields.security_level.value+' · '+(lv.name||''))+'<br>天气城市：'+esc(fields.weather_city.value);
+    }
+  }
+  function valid(){
+    err.textContent='';
+    if(step===1&&!fields.display_name.value.trim()){err.textContent='请输入设备/家庭名称';return false}
+    if(step===3&&fields.weather_city.value.trim().length>64){err.textContent='天气城市过长';return false}
+    return true;
+  }
+  next.onclick=async()=>{
+    if(!valid())return;
+    if(step<4){step++;render();return}
+    next.disabled=true;next.textContent='保存中…';
+    try{
+      const r=await fetch('/api/oobe/complete',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+        language:fields.language.value,display_name:fields.display_name.value.trim(),
+        security_level:fields.security_level.value,weather_city:fields.weather_city.value.trim()})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(d.error||'保存失败');
+      location.href='/';
+    }catch(e){err.textContent=e.message||'保存失败';next.disabled=false;render()}
+  };
+  back.onclick=()=>{if(step>0){step--;render()}};
+  init();
+})();
+</script>
+</body>
+</html>

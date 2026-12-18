@@ -33,6 +33,8 @@ import tempfile
 import threading
 import time
 import ipaddress
+import importlib.util
+import inspect
 import urllib.parse
 import urllib.request
 from email.mime.text import MIMEText
@@ -42,6 +44,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lingos_device.manager import DeviceManager
 from c_bridge import CBridge
+from ai_prompt import channel_prefix, classify_thinking, normalize_channel
 try:
     from dsh_gateway import DshGateway
 except ImportError as _dsh_import_error:  # optional until DSH runtime is installed
@@ -65,6 +68,56 @@ def _detect_version() -> str:
 
 
 VERSION = _detect_version()
+LEGACY_AUTO_PROVIDER_IDS = {"ollama", "deepseek"}
+APP_TUI_PAGES = {"overview", "devices", "security", "scenes", "ai", "files", "system", "settings"}
+
+
+_MCP_HTTP_MODULE = None
+
+
+def _load_mcp_http_module(root=None):
+    """Load the stdio MCP implementation for reuse by the HTTP /mcp bridge."""
+    global _MCP_HTTP_MODULE
+    if _MCP_HTTP_MODULE is not None:
+        return _MCP_HTTP_MODULE
+    candidates = []
+    if root:
+        candidates.append(Path(str(root)) / "lib" / "lingos_mcp" / "server.py")
+    candidates.extend([
+        Path("/LINGOS/lib/lingos_mcp/server.py"),
+        Path(__file__).resolve().parents[1] / "lingos_mcp" / "server.py",
+    ])
+    for path in candidates:
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("lingos_mcp_server_http", path)
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                _MCP_HTTP_MODULE = mod
+                return mod
+    raise RuntimeError("lingos_mcp server not found")
+
+
+def choose_ai_engine(dsh_enabled: bool, dsh_ready: bool, providers, active: str = "",
+                    legacy_flag: bool = False) -> dict:
+    """Single source of truth for the engine shown by health/providers and used by chat."""
+    providers = list(providers or [])
+    has_providers = bool(providers)
+    custom = any(str((p or {}).get("id") or "") not in LEGACY_AUTO_PROVIDER_IDS for p in providers)
+    if has_providers and (legacy_flag or custom):
+        return {"engine": "legacy", "ready": True, "model_configured": True,
+                "reason": "explicit/legacy provider configured", "active": active}
+    if dsh_enabled and dsh_ready:
+        return {"engine": "dsh", "ready": True, "model_configured": True,
+                "reason": "DSH ready", "active": "deepseek-official"}
+    if has_providers:
+        return {"engine": "legacy", "ready": True, "model_configured": True,
+                "reason": "DSH unavailable; using legacy fallback", "active": active}
+    if dsh_enabled:
+        return {"engine": "dsh", "ready": False, "model_configured": False,
+                "reason": "DSH not ready", "active": ""}
+    return {"engine": "none", "ready": False, "model_configured": False,
+            "reason": "no AI engine configured", "active": ""}
 OPTIONS_SCHEMA_PATH = Path(__file__).with_name("options_schema.json")
 COOKIE = "lingos_session"
 SESSION_TTL = 12 * 3600  # session cookie; --lan is plain HTTP unless behind TLS
@@ -175,6 +228,24 @@ class Store:
                   created REAL NOT NULL,
                   revoked INTEGER NOT NULL DEFAULT 0,
                   expires REAL
+                );
+                CREATE TABLE IF NOT EXISTS ai_sessions(
+                  id TEXT PRIMARY KEY,
+                  user_id INTEGER NOT NULL,
+                  title TEXT NOT NULL,
+                  created REAL NOT NULL,
+                  updated REAL NOT NULL,
+                  model TEXT NOT NULL DEFAULT '',
+                  thinking_mode TEXT NOT NULL DEFAULT 'auto',
+                  dsh_session_id TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS ai_messages(
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  session_id TEXT NOT NULL,
+                  role TEXT NOT NULL,
+                  text TEXT NOT NULL,
+                  events TEXT NOT NULL DEFAULT '[]',
+                  created REAL NOT NULL
                 );
                 """
             )
@@ -434,6 +505,91 @@ class Store:
             self.conn.execute("DELETE FROM devices WHERE id=?", (dev_id,))
             self.conn.commit()
 
+    # ---- AI sessions ----
+    def ai_sessions(self, user_id: int):
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT id,title,created,updated,model,thinking_mode FROM ai_sessions WHERE user_id=? ORDER BY updated DESC",
+                (user_id,)).fetchall()
+        return [{"id": r["id"], "title": r["title"], "created": iso(r["created"]),
+                 "updated": iso(r["updated"]), "model": r["model"],
+                 "thinking_mode": r["thinking_mode"]} for r in rows]
+
+    def ai_session_create(self, user_id: int, title: str = "新会话", model: str = "",
+                          thinking_mode: str = "auto") -> str:
+        sid = secrets.token_urlsafe(12)
+        ts = now()
+        with self.lock:
+            self.conn.execute(
+                "INSERT INTO ai_sessions(id,user_id,title,created,updated,model,thinking_mode) VALUES(?,?,?,?,?,?,?)",
+                (sid, user_id, str(title or "新会话")[:80], ts, ts, str(model or ""), str(thinking_mode or "auto")))
+            self.conn.commit()
+        return sid
+
+    def ai_session_get(self, sid: str, user_id: int):
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM ai_sessions WHERE id=? AND user_id=?", (sid, user_id)).fetchone()
+            if not row:
+                return None
+            msgs = self.conn.execute(
+                "SELECT id,role,text,events,created FROM ai_messages WHERE session_id=? ORDER BY id", (sid,)).fetchall()
+        out = {"id": row["id"], "title": row["title"], "created": iso(row["created"]),
+               "updated": iso(row["updated"]), "model": row["model"],
+               "thinking_mode": row["thinking_mode"], "dsh_session_id": row["dsh_session_id"],
+               "messages": []}
+        for m in msgs:
+            try:
+                events = json.loads(m["events"] or "[]")
+            except Exception:
+                events = []
+            out["messages"].append({"id": m["id"], "role": m["role"], "text": m["text"],
+                                    "events": events if isinstance(events, list) else [],
+                                    "created": iso(m["created"])})
+        return out
+
+    def ai_session_rename(self, sid: str, user_id: int, title: str) -> bool:
+        with self.lock:
+            cur = self.conn.execute("UPDATE ai_sessions SET title=?,updated=? WHERE id=? AND user_id=?",
+                                    (str(title or "新会话")[:80], now(), sid, user_id))
+            self.conn.commit()
+            return bool(cur.rowcount)
+
+    def ai_session_delete(self, sid: str, user_id: int) -> bool:
+        with self.lock:
+            row = self.conn.execute("SELECT id FROM ai_sessions WHERE id=? AND user_id=?", (sid, user_id)).fetchone()
+            if not row:
+                return False
+            self.conn.execute("DELETE FROM ai_messages WHERE session_id=?", (sid,))
+            self.conn.execute("DELETE FROM ai_sessions WHERE id=? AND user_id=?", (sid, user_id))
+            self.conn.commit()
+            return True
+
+    def ai_session_add_message(self, sid: str, user_id: int, role: str, text: str, events=None):
+        with self.lock:
+            row = self.conn.execute("SELECT id FROM ai_sessions WHERE id=? AND user_id=?", (sid, user_id)).fetchone()
+            if not row:
+                return False
+            self.conn.execute(
+                "INSERT INTO ai_messages(session_id,role,text,events,created) VALUES(?,?,?,?,?)",
+                (sid, str(role), str(text or ""), json.dumps(events or [], ensure_ascii=False), now()))
+            self.conn.execute("UPDATE ai_sessions SET updated=? WHERE id=?", (now(), sid))
+            self.conn.commit()
+            return True
+
+    def ai_session_set_meta(self, sid: str, user_id: int, model: str = "", thinking_mode: str = "",
+                            dsh_session_id: str = "") -> None:
+        with self.lock:
+            row = self.conn.execute("SELECT id FROM ai_sessions WHERE id=? AND user_id=?", (sid, user_id)).fetchone()
+            if not row:
+                return
+            if model:
+                self.conn.execute("UPDATE ai_sessions SET model=? WHERE id=?", (str(model)[:80], sid))
+            if thinking_mode:
+                self.conn.execute("UPDATE ai_sessions SET thinking_mode=? WHERE id=?", (str(thinking_mode)[:20], sid))
+            if dsh_session_id:
+                self.conn.execute("UPDATE ai_sessions SET dsh_session_id=? WHERE id=?", (str(dsh_session_id)[:160], sid))
+            self.conn.commit()
+
     # ---- settings / users ----
     def setting_get(self, key: str, default: str = "") -> str:
         with self.lock:
@@ -628,6 +784,9 @@ class Handler(BaseHTTPRequestHandler):
     store: Store
     web_dir: Path
     dsh_turns: dict = {}
+    ai_history: dict = {}
+    ai_engine_seen: dict = {}
+    ai_context_epoch: dict = {}
     mcp_token: str = ""
     mcp_token_previous: str = ""
     mcp_clients: dict = {}
@@ -705,18 +864,280 @@ class Handler(BaseHTTPRequestHandler):
                 return u
         return self.store.session_user(self._cookie())
 
-    def _mcp_route(self, path: str):
+    def _mcp_route(self, path: str, q: dict | None = None):
+        q = q or {}
         if path == "/api/mcp/devices":
             return {"devices": self._mcp_devices()}
         if path == "/api/mcp/security":
             return self._mcp_clean(self._security_state())
         if path == "/api/mcp/events":
-            return {"events": self._mcp_clean(self.store.events(20))}
+            events = self._mcp_clean(self.store.events(80))
+            needle = str((q.get("q") or [""])[0]).strip().lower()
+            kind = str((q.get("kind") or [""])[0]).strip().lower()
+            try:
+                limit = max(1, min(100, int((q.get("limit") or ["20"])[0])))
+            except ValueError:
+                limit = 20
+            if needle:
+                events = [e for e in events if needle in json.dumps(e, ensure_ascii=False).lower()]
+            if kind:
+                events = [e for e in events if str(e.get("kind") or "").lower() == kind]
+            return {"events": events[:limit]}
+        if path == "/api/mcp/cameras":
+            return {"cameras": self._mcp_clean([d for d in self._mcp_devices()
+                                                if str(d.get("type") or "") == "camera"])}
+        if path == "/api/mcp/camera_recordings":
+            dev_id = str((q.get("device_id") or [""])[0]).strip()
+            if not dev_id:
+                return {"error": "device_id required"}
+            dev = self.store.get_device(dev_id)
+            if not dev or str(dev.get("type") or "") != "camera":
+                return {"error": "camera not found"}
+            return {"recordings": self._camera_recordings(dev_id)}
+        if path == "/api/mcp/alerts":
+            return {"alerts": self._mcp_clean(self._alert_history(100))}
+        if path == "/api/mcp/alerts_status":
+            alerts = self._alert_history(100)
+            return {"count": len(alerts),
+                    "unacked": sum(1 for a in alerts if not a.get("acked")),
+                    "alerts": self._mcp_clean(alerts[:20])}
+        if path == "/api/mcp/scenes":
+            return {"scenes": self._mcp_clean(self._scenes_read())}
+        if path == "/api/mcp/weather":
+            city = str((q.get("city") or [""])[0] or self.store.setting_get("weather_city", "") or "Shanghai")[:64]
+            return self._mcp_clean(self._weather_get(city, False))
+        if path == "/api/mcp/diagnostics":
+            gw = getattr(self, "dsh_gateway", None)
+            return self._mcp_clean({"system": self._diagnostics(),
+                                    "c_bridge": self.c_bridge.health(),
+                                    "dsh": gw.health() if gw is not None else {"state": "not-installed"}})
+        if path == "/api/mcp/logs":
+            root = (self.store.root / "log").resolve()
+            items = []
+            if root.is_dir():
+                for f in sorted(root.glob("*.log")):
+                    if f.is_file():
+                        items.append({"name": f.name, "size": f.stat().st_size})
+            return {"logs": items}
+        if path == "/api/mcp/settings_safe":
+            keys = ("language", "display_name", "weather_city", "recording_keep_days",
+                    "ai_model", "ai_thinking_mode", "ai_show_tools", "ai_show_thinking")
+            return {"settings": {k: self.store.setting_get(k, "") for k in keys}}
+        if path == "/api/mcp/apps":
+            apps = [
+                {"id": "home", "name": "概览", "kind": "builtin", "tui_page": "overview"},
+                {"id": "devices", "name": "设备", "kind": "builtin", "tui_page": "devices"},
+                {"id": "files", "name": "文件", "kind": "builtin", "tui_page": "files"},
+                {"id": "security", "name": "安全", "kind": "builtin", "tui_page": "security"},
+                {"id": "scenes", "name": "场景", "kind": "builtin", "tui_page": "scenes"},
+                {"id": "ai", "name": "AI 助手", "kind": "builtin", "tui_page": "ai"},
+                {"id": "system", "name": "系统", "kind": "builtin", "tui_page": "system"},
+                {"id": "mcp", "name": "MCP", "kind": "builtin", "tui_page": "system", "tui_subpage": "mcp"},
+                {"id": "settings", "name": "设置", "kind": "builtin", "tui_page": "settings"},
+            ]
+            pdir = self.store.root / "plugins"
+            if pdir.is_dir():
+                for f in sorted(pdir.glob("*.json")):
+                    try:
+                        d = json.loads(f.read_text(encoding="utf-8"))
+                        apps.append({"id": str(d.get("id") or f.stem), "name": str(d.get("name") or f.stem),
+                                     "kind": "plugin", "enabled": bool(d.get("enabled", True)),
+                                     "version": str(d.get("version") or "")})
+                    except Exception:
+                        continue
+            return {"apps": apps}
+        if path == "/api/mcp/plugins":
+            return {"plugins": self._mcp_plugins()}
+        if path == "/api/mcp/ai_sessions":
+            users = self.store.users()
+            admins = [u for u in users if str(u.get("role") or "") == "admin"]
+            if not admins:
+                return {"sessions": []}
+            return {"sessions": self.store.ai_sessions(int(admins[0]["id"]))}
+        if path.startswith("/api/mcp/ai_session/"):
+            users = self.store.users()
+            admins = [u for u in users if str(u.get("role") or "") == "admin"]
+            if not admins:
+                return {"error": "session not found"}
+            sid = urllib.parse.unquote(path[len("/api/mcp/ai_session/"):].strip("/"))
+            item = self.store.ai_session_get(sid, int(admins[0]["id"]))
+            return {"session": self._mcp_clean(item)} if item else {"error": "session not found"}
+        if path == "/api/mcp/backups":
+            root = (self.store.root / "backups").resolve()
+            items = []
+            if root.is_dir():
+                for f in sorted(root.glob("*"), key=lambda x: x.stat().st_mtime, reverse=True):
+                    if f.is_file():
+                        items.append({"name": f.name, "size": f.stat().st_size,
+                                      "mtime": iso(f.stat().st_mtime)})
+            return {"backups": items[:100]}
         if path == "/api/mcp/c_status":
             return self._mcp_clean(self.c_bridge.command("status", {}))
         if path == "/api/mcp/c_events":
             return self._mcp_clean(self.c_bridge.command("system.events", {}))
         return {"error": "not found"}
+
+    MCP_SAFE_SETTING_KEYS = ("language", "display_name", "weather_city", "recording_keep_days",
+                             "ai_model", "ai_thinking_mode", "ai_show_tools", "ai_show_thinking")
+    MCP_ACTION_TITLES = {
+        "camera_add": "新增摄像头", "camera_delete": "删除摄像头",
+        "scene_create": "创建场景", "scene_update": "修改场景", "scene_delete": "删除场景",
+        "scene_run": "执行场景", "alert_ack": "确认告警", "alert_handle": "处理告警",
+        "alert_dispatch": "派发告警", "alert_config": "修改告警配置",
+        "security_level": "修改安防等级", "settings_change": "修改设置",
+        "notification_test": "发送通知测试", "backup_create": "创建备份",
+        "plugin_toggle": "启停插件",
+    }
+
+    def _mcp_action_request(self, body: dict) -> dict:
+        action = str(body.get("action") or "").strip()
+        payload = body.get("payload")
+        if action not in self.MCP_ACTION_TITLES or not isinstance(payload, dict) or len(payload) > 20:
+            return {"ok": False, "code": "BAD_REQUEST", "message": "action/payload required"}
+        payload = {str(k): v for k, v in payload.items()}
+        # Validate the shape before queueing; the admin still approves execution.
+        def req(key, kind=str, maxlen=300):
+            val = payload.get(key)
+            if not isinstance(val, kind) or (kind is str and not val.strip()):
+                raise ValueError(key + " required")
+            if kind is str and len(val) > maxlen:
+                raise ValueError(key + " too long")
+            return val
+        try:
+            if action == "camera_add":
+                req("name", str, 80)
+                if req("protocol", str, 12).lower() not in ("rtsp", "rtmp", "onvif", "http"):
+                    raise ValueError("protocol invalid")
+                req("url", str, 500)
+                if payload.get("snapshot") and (not isinstance(payload.get("snapshot"), str) or len(payload["snapshot"]) > 500):
+                    raise ValueError("snapshot invalid")
+            elif action == "camera_delete":
+                req("device_id", str, 120)
+            elif action in ("scene_create", "scene_update"):
+                req("name", str, 80)
+                if not isinstance(payload.get("actions"), list) or len(payload["actions"]) > 50:
+                    raise ValueError("actions required")
+                if action == "scene_update":
+                    req("id", str, 80)
+            elif action in ("scene_delete", "scene_run"):
+                req("id", str, 80)
+            elif action in ("alert_ack", "alert_handle", "alert_dispatch"):
+                req("id", str, 160)
+                if action == "alert_handle" and payload.get("note") and (not isinstance(payload.get("note"), str) or len(payload["note"]) > 500):
+                    raise ValueError("note invalid")
+            elif action == "alert_config":
+                if not isinstance(payload.get("config"), dict):
+                    raise ValueError("config required")
+            elif action == "security_level":
+                if req("level", str, 4).upper() not in ("L0", "L1", "L2", "L3", "L4"):
+                    raise ValueError("level must be L0-L4")
+            elif action == "settings_change":
+                key = req("key", str, 80)
+                if key not in self.MCP_SAFE_SETTING_KEYS:
+                    raise ValueError("setting key is not allowed")
+                if not isinstance(payload.get("value"), str) or len(payload["value"]) > 500:
+                    raise ValueError("value required")
+            elif action == "notification_test":
+                if req("channel", str, 20) not in ("webhook", "email", "sms"):
+                    raise ValueError("channel invalid")
+            elif action == "plugin_toggle":
+                req("id", str, 80)
+                if not isinstance(payload.get("enabled"), bool):
+                    raise ValueError("enabled boolean required")
+            elif action == "backup_create":
+                payload = {}
+        except ValueError as exc:
+            return {"ok": False, "code": "BAD_REQUEST", "message": str(exc)}
+        now_ts = time.time()
+        for k, v in list(Handler.mcp_pending.items()):
+            if now_ts - float(v.get("created", 0)) > 120:
+                Handler.mcp_pending.pop(k, None)
+            elif v.get("action") == action and (v.get("payload") or {}) == payload:
+                return {"ok": True, "pending_id": k, "confirm_required": True,
+                        "message": "相同请求已在等待确认"}
+        pid = secrets.token_urlsafe(24)
+        Handler.mcp_pending[pid] = {"action": action, "payload": payload, "created": now_ts}
+        self.store.event("mcp", "pending %s action=%s (not executed)" % (pid[:8], action))
+        try:
+            url = str(self.store.setting_get("notify_webhook", "") or "")
+            if url:
+                payload_n = {"source": "ling-os", "kind": "mcp_pending", "pending_id": pid,
+                             "action": action, "text": "AI 请求执行：%s，请到 MCP 管理页确认。" % self.MCP_ACTION_TITLES[action]}
+                threading.Thread(target=self._webhook_send, args=(url, payload_n), daemon=True).start()
+        except Exception:
+            pass
+        return {"ok": True, "pending_id": pid, "confirm_required": True,
+                "action": action, "message": "等待管理员确认"}
+
+    def _mcp_internal_http(self, method: str, path: str, body: dict | None = None):
+        base = os.environ.get("LINGOS_WEB_URL") or "http://127.0.0.1:8083"
+        cookie = self.headers.get("Cookie", "")
+        data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers = {"Cookie": cookie, "Origin": base, "Content-Type": "application/json"}
+        req = urllib.request.Request(base + path, data=data, method=method, headers=headers)
+        ctx = ssl._create_unverified_context() if base.startswith("https://") else None
+        with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
+            raw = resp.read()
+        try:
+            return json.loads(raw.decode("utf-8", "replace")) if raw else {}
+        except Exception:
+            return {}
+
+    def _mcp_execute_action(self, item: dict) -> dict:
+        action = str(item.get("action") or "")
+        payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+        if action == "backup_create":
+            req = urllib.request.Request(
+                (os.environ.get("LINGOS_WEB_URL") or "http://127.0.0.1:8083") + "/api/backup",
+                headers={"Cookie": self.headers.get("Cookie", ""),
+                         "Origin": os.environ.get("LINGOS_WEB_URL") or "http://127.0.0.1:8083"})
+            ctx = ssl._create_unverified_context() if req.full_url.startswith("https://") else None
+            with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:
+                raw = resp.read()
+            root = (self.store.root / "backups").resolve()
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            name = time.strftime("lingos-backup-%Y%m%d-%H%M%S.tar.gz")
+            target = root / name
+            tmp = root / (".mcp-backup-" + secrets.token_hex(4) + ".tmp")
+            tmp.write_bytes(raw)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, target)
+            return {"ok": True, "name": name, "detail": "backup created"}
+        if action == "camera_delete":
+            dev_id = str(payload.get("device_id") or "")
+            dev = self.store.get_device(dev_id)
+            if not dev or str(dev.get("type") or "") != "camera":
+                return {"ok": False, "error": "camera not found"}
+            if self.manager is None:
+                return {"ok": False, "error": "device manager unavailable"}
+            self.manager.remove(dev_id)
+            return {"ok": True, "device_id": dev_id}
+        if action == "camera_add":
+            return self._mcp_internal_http("POST", "/api/cameras", payload)
+        if action in ("scene_create", "scene_update"):
+            return self._mcp_internal_http("POST", "/api/scenes", payload)
+        if action == "scene_delete":
+            return self._mcp_internal_http("DELETE", "/api/scenes/" + urllib.parse.quote(str(payload.get("id") or ""), safe=""))
+        if action == "scene_run":
+            return self._mcp_internal_http("POST", "/api/scenes/" + urllib.parse.quote(str(payload.get("id") or ""), safe="") + "/run", {})
+        if action == "alert_ack":
+            return self._mcp_internal_http("POST", "/api/alert/ack", {"id": payload.get("id")})
+        if action == "alert_handle":
+            return self._mcp_internal_http("POST", "/api/alert/handle", {"id": payload.get("id"), "note": str(payload.get("note") or "")})
+        if action == "alert_dispatch":
+            return self._mcp_internal_http("POST", "/api/alert/dispatch", {"id": payload.get("id")})
+        if action == "alert_config":
+            return self._mcp_internal_http("POST", "/api/alert/config", payload.get("config") or {})
+        if action == "security_level":
+            return self._mcp_internal_http("POST", "/api/security/level", {"level": str(payload.get("level") or "").upper()})
+        if action == "settings_change":
+            return self._mcp_internal_http("POST", "/api/settings", {str(payload.get("key")): str(payload.get("value"))})
+        if action == "notification_test":
+            return self._mcp_internal_http("POST", "/api/notify/test", payload)
+        if action == "plugin_toggle":
+            return self._mcp_internal_http("POST", "/api/plugins/toggle", {"id": payload.get("id"),
+                                                                             "enabled": bool(payload.get("enabled"))})
+        return {"ok": False, "error": "unknown action"}
 
     def _mcp_device_request(self, body: dict) -> dict:
         dev_id = str(body.get("device_id") or "")[:120]
@@ -817,6 +1238,67 @@ class Handler(BaseHTTPRequestHandler):
     def _mcp_ok(self) -> bool:
         return bool(self._mcp_client())
 
+    def _ensure_internal_mcp_token(self) -> None:
+        """Give the in-process MCP bridge a token for calling /api/mcp/*."""
+        if str(getattr(Handler, "mcp_token", "") or "").strip():
+            return
+        tok = secrets.token_urlsafe(32)
+        Handler.mcp_token = tok
+        os.environ["LINGOS_MCP_TOKEN"] = tok
+
+    def _mcp_http(self) -> None:
+        """Streamable-HTTP MCP endpoint at /mcp (JSON-RPC over POST)."""
+        if not self._mcp_ok():
+            self._json(401, {"error": "mcp token required"})
+            return
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            n = 0
+        if n <= 0 or n > 1024 * 1024:
+            self._json(400, {"error": "invalid request size"})
+            return
+        try:
+            message = json.loads(self.rfile.read(n).decode("utf-8", "replace"))
+        except Exception:
+            self._json(400, {"jsonrpc": "2.0", "id": None,
+                             "error": {"code": -32700, "message": "parse error"}})
+            return
+        try:
+            self._ensure_internal_mcp_token()
+            mod = _load_mcp_http_module(self.store.root)
+            if isinstance(message, list):
+                responses = []
+                for item in message:
+                    if isinstance(item, dict):
+                        response = mod.handle(item)
+                        if response is not None:
+                            responses.append(response)
+                    else:
+                        responses.append({"jsonrpc": "2.0", "id": None,
+                                          "error": {"code": -32600, "message": "invalid request"}})
+                if responses:
+                    self._json(200, responses)
+                else:
+                    self.send_response(202)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                return
+            if not isinstance(message, dict):
+                self._json(400, {"jsonrpc": "2.0", "id": None,
+                                 "error": {"code": -32600, "message": "invalid request"}})
+                return
+            response = mod.handle(message)
+            if response is None:
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                self._json(200, response)
+        except Exception as exc:
+            self._json(500, {"jsonrpc": "2.0", "id": None,
+                             "error": {"code": -32000, "message": str(exc)[:300]}})
+
     def _root_ok(self) -> bool:
         expected = self.store.setting_get("root_key_hash", "")
         if not expected:
@@ -847,11 +1329,20 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if method == "POST" and path.startswith("/api/devices/") and path.endswith("/command"):
             return False
-        if method == "GET" and path in ("/api/mcp/health", "/api/mcp/devices",
+        if method == "GET" and (path.startswith("/api/mcp/ai_session/") or path in ("/api/mcp/health", "/api/mcp/devices",
                                         "/api/mcp/security", "/api/mcp/events",
-                                        "/api/mcp/c_status", "/api/mcp/c_events"):
+                                        "/api/mcp/c_status", "/api/mcp/c_events",
+                                        "/api/mcp/cameras", "/api/mcp/alerts",
+                                        "/api/mcp/camera_snapshot", "/api/mcp/scenes",
+                                        "/api/mcp/weather", "/api/mcp/diagnostics",
+                                        "/api/mcp/logs", "/api/mcp/logs_tail",
+                                        "/api/mcp/settings_safe", "/api/mcp/alerts_status",
+                                        "/api/mcp/apps", "/api/mcp/plugins", "/api/mcp/backups",
+                                        "/api/mcp/ai_sessions", "/api/mcp/camera_recordings",
+                                        "/api/mcp/camera_recording_frame", "/api/mcp/audio",
+                                        "/api/mcp/audio_transcribe")):
             return False
-        if method == "POST" and path in ("/api/mcp/device_request",):
+        if method == "POST" and path in ("/api/mcp/device_request", "/api/mcp/action_request"):
             return False
         if path == "/api/token/refresh":
             # A device token may present itself for refresh only with a human
@@ -978,6 +1469,15 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         path = u.path
         q = urllib.parse.parse_qs(u.query)
+        if path in ("/mcp", "/mcp/"):
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Type", "application/json")
+            body = b'{"error":"use POST for MCP JSON-RPC"}'
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path.startswith("/api/") and not self._host_ok():
             self._json(403, {"error": "bad host"})
             return
@@ -985,14 +1485,24 @@ class Handler(BaseHTTPRequestHandler):
             self._json(403, {"error": "bearer token cannot use this endpoint", "code": "scope_denied"})
             return
         if path == "/api/health":
+            ai_res = self.resolve_ai_engine()
             self._json(200, {
                 "ok": True, "version": VERSION, "platform": sys.platform,
                 "lan": self.lan, "setup": self.store.user_count() == 0,
-                "ai": (lambda h: {"engine": "dsh", "enabled": h.get("enabled"), "ready": h.get("ready"),
-                                   "model_configured": h.get("model_configured", False)})(
-                    self.dsh_gateway.health() if getattr(self, "dsh_gateway", None) else {}),
+                "ai": {"engine": ai_res.get("engine"),
+                       "enabled": bool(ai_res.get("dsh_enabled")) or ai_res.get("engine") == "legacy",
+                       "ready": bool(ai_res.get("ready")),
+                       "model_configured": bool(ai_res.get("model_configured")),
+                       "detail": ai_res.get("detail") or ai_res.get("reason") or ""},
                 "time": iso(),
             })
+            return
+        if path == "/api/auth/users":
+            users = self.store.users()
+            self._json(200, {"users": [
+                {"username": str(u.get("username") or ""), "role": str(u.get("role") or "")}
+                for u in users if u.get("username")
+            ]})
             return
         if path == "/api/live":
             usr = self._require("admin")
@@ -1125,14 +1635,46 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(raw)
             return
         if path == "/api/apps":
-            self._json(200, {"apps": [
-                {"id": "home", "name": "概览", "icon": "home"},
-                {"id": "devices", "name": "设备", "icon": "devices"},
-                {"id": "files", "name": "文件", "icon": "files"},
-                {"id": "security", "name": "安全", "icon": "security"},
-                {"id": "ai", "name": "AI 助手", "icon": "ai"},
-                {"id": "settings", "name": "设置", "icon": "settings"},
-            ]})
+            if not self._require():
+                return
+            apps = [
+                {"id": "home", "name": "概览", "icon": "home", "kind": "builtin",
+                 "builtin": True, "installed": True, "enabled": True, "tui_page": "overview"},
+                {"id": "devices", "name": "设备", "icon": "devices", "kind": "builtin",
+                 "builtin": True, "installed": True, "enabled": True, "tui_page": "devices"},
+                {"id": "files", "name": "文件", "icon": "files", "kind": "builtin",
+                 "builtin": True, "installed": True, "enabled": True, "tui_page": "files"},
+                {"id": "security", "name": "安全", "icon": "security", "kind": "builtin",
+                 "builtin": True, "installed": True, "enabled": True, "tui_page": "security"},
+                {"id": "scenes", "name": "场景", "icon": "scenes", "kind": "builtin",
+                 "builtin": True, "installed": True, "enabled": True, "tui_page": "scenes"},
+                {"id": "ai", "name": "AI 助手", "icon": "ai", "kind": "builtin",
+                 "builtin": True, "installed": True, "enabled": True, "tui_page": "ai"},
+                {"id": "system", "name": "系统", "icon": "system", "kind": "builtin",
+                 "builtin": True, "installed": True, "enabled": True, "tui_page": "system"},
+                {"id": "mcp", "name": "MCP", "icon": "mcp", "kind": "builtin",
+                 "builtin": True, "installed": True, "enabled": True, "tui_page": "system",
+                 "tui_subpage": "mcp"},
+                {"id": "settings", "name": "设置", "icon": "settings", "kind": "builtin",
+                 "builtin": True, "installed": True, "enabled": True, "tui_page": "settings"},
+            ]
+            pdir = self.store.root / "plugins"
+            if pdir.is_dir():
+                for f in sorted(pdir.glob("*.json")):
+                    try:
+                        d = json.loads(f.read_text(encoding="utf-8"))
+                    except Exception:
+                        continue
+                    pid = str(d.get("id") or f.stem)
+                    apps.append({
+                        "id": "plugin:" + pid, "plugin_id": pid,
+                        "name": str(d.get("name") or pid), "icon": "plugin",
+                        "kind": "plugin", "builtin": False, "installed": True,
+                        "enabled": bool(d.get("enabled", True)),
+                        "version": str(d.get("version") or ""),
+                        "tui_page": str(d.get("tui_page") or ""),
+                    })
+            self._json(200, {"apps": apps})
             return
         if path == "/api/devices":
             usr = self._require()
@@ -1164,6 +1706,23 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"users": self.store.users()})
             return
+        if path == "/api/ai/sessions":
+            usr = self._require("admin")
+            if not usr:
+                return
+            self._json(200, {"sessions": self.store.ai_sessions(int(usr["id"]))})
+            return
+        if path.startswith("/api/ai/sessions/"):
+            usr = self._require("admin")
+            if not usr:
+                return
+            sid = urllib.parse.unquote(path[len("/api/ai/sessions/"):].strip("/"))
+            item = self.store.ai_session_get(sid, int(usr["id"]))
+            if not item:
+                self._json(404, {"error": "session not found"})
+                return
+            self._json(200, {"session": item})
+            return
         if path == "/api/ai/providers":
             usr = self._require()
             if not usr:
@@ -1171,14 +1730,25 @@ class Handler(BaseHTTPRequestHandler):
             if usr["role"] != "admin":
                 self._json(403, {"error": "admin required"})
                 return
+            res = self.resolve_ai_engine()
+            engine = res.get("engine")
+            if engine == "legacy" and res.get("providers"):
+                masked = [self._mask_provider(p) for p in res["providers"]]
+                self._json(200, {"providers": masked, "active": res.get("active", ""),
+                                 "ready": bool(res.get("ready")), "engine": "legacy",
+                                 "detail": res.get("reason", "")})
+                return
             h = self.dsh_gateway.health() if getattr(self, "dsh_gateway", None) else {}
             configured = bool(h.get("model_configured"))
-            self._json(200, {"providers": [{
+            providers = [] if engine == "none" else [{
                 "id": "deepseek-official", "name": "DeepSeek",
                 "configured": configured,
                 "model": getattr(self.dsh_gateway, "model", "deepseek-v4-flash") if getattr(self, "dsh_gateway", None) else "",
-            }], "active": "deepseek-official" if configured else "",
-               "ready": bool(h.get("ready")), "detail": "模型凭据未配置" if not configured else ""})
+            }]
+            self._json(200, {"providers": providers,
+                             "active": "deepseek-official" if configured else "",
+                             "ready": bool(res.get("ready")), "engine": engine or "none",
+                             "detail": res.get("reason", "") or ("模型凭据未配置" if not configured else "")})
             return
         if path.startswith("/api/cameras/") and path.endswith("/mjpeg"):
             if not self._require("admin"):
@@ -1297,6 +1867,7 @@ class Handler(BaseHTTPRequestHandler):
                                           "name": str(d.get("name") or f.stem),
                                           "version": str(d.get("version") or ""),
                                           "entry": str(d.get("entry") or ""),
+                                          "tui_page": str(d.get("tui_page") or ""),
                                           "enabled": bool(d.get("enabled", True))})
                         except Exception:
                             continue
@@ -1332,6 +1903,17 @@ class Handler(BaseHTTPRequestHandler):
                     "sms_provider", "sms_url")
             self._json(200, {"settings": {k: self.store.setting_get(k, "") for k in keys}})
             return
+        if path == "/api/oobe/status":
+            usr = self._require("admin")
+            if not usr:
+                return
+            keys = ("language", "display_name", "weather_city")
+            return self._json(200, {
+                "done": self._oobe_done(),
+                "settings": {k: self.store.setting_get(k, "") for k in keys},
+                "security": self._security_state(),
+                "levels": [{"id": k, "name": v[0], "description": v[1]} for k, v in LEVELS.items()],
+            })
         if path == "/api/settings":
             usr = self._require()
             if not usr:
@@ -1343,7 +1925,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             keys = ("ha_url", "ha_token", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "mqtt_prefix", "miio_devices",
                     "notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_from",
-                    "sms_provider", "sms_key", "sms_url", "alert_action_webhook", "recording_keep_days", "display_name", "language", "weather_city")
+                    "sms_provider", "sms_key", "sms_url", "alert_action_webhook", "recording_keep_days", "display_name", "language", "weather_city",
+                    "ai_model", "ai_thinking_mode", "ai_show_tools", "ai_show_thinking")
             self._json(200, {"settings": {k: self.store.setting_get(k, "") for k in keys}})
             return
         if path == "/api/events":
@@ -1434,9 +2017,14 @@ class Handler(BaseHTTPRequestHandler):
                 if now_ts - float(item.get("created") or 0) > 120:
                     Handler.mcp_pending.pop(pid, None)
                     continue
-                items.append({"pending_id": pid, "device_id": item.get("device_id"),
-                              "cmd": item.get("cmd"), "args": self._mcp_clean(item.get("args") or {}),
-                              "created": item.get("created")})
+                entry = {"pending_id": pid, "device_id": item.get("device_id"),
+                         "cmd": item.get("cmd"), "args": self._mcp_clean(item.get("args") or {}),
+                         "created": item.get("created")}
+                if item.get("action"):
+                    entry.update({"action": item.get("action"),
+                                  "title": self.MCP_ACTION_TITLES.get(item.get("action"), item.get("action")),
+                                  "payload": self._mcp_clean(item.get("payload") or {})})
+                items.append(entry)
             self._json(200, {"pending": items})
             return
         if path.startswith("/api/mcp/"):
@@ -1461,14 +2049,135 @@ class Handler(BaseHTTPRequestHandler):
                     "c_bridge": self.c_bridge.health(),
                 })
                 return
-            if path not in ("/api/mcp/devices", "/api/mcp/security", "/api/mcp/events", "/api/mcp/c_status", "/api/mcp/c_events"):
+            if path == "/api/mcp/audio":
+                root_a = self.store.root / "data" / "audio"
+                items = []
+                if root_a.is_dir():
+                    for f in sorted(root_a.glob("*"), key=lambda x: x.stat().st_mtime, reverse=True)[:50]:
+                        if f.is_file() and f.suffix.lower() in (".wav", ".mp3", ".m4a", ".ogg", ".webm", ".flac"):
+                            items.append({"name": f.name, "size": f.stat().st_size,
+                                          "mtime": iso(f.stat().st_mtime)})
+                cfg = {}
+                try:
+                    cfg = json.loads((self.store.root / "system" / "config" / "voice_config.json").read_text(encoding="utf-8"))
+                except Exception:
+                    cfg = {}
+                providers = []
+                for p0 in (cfg.get("providers") or []):
+                    if isinstance(p0, dict):
+                        providers.append({"id": str(p0.get("id") or ""), "name": str(p0.get("name") or ""),
+                                          "model": str(p0.get("model") or "")})
+                bucket.append(now_ts)
+                self._json(200, {"audio": items, "audio_dir": str(root_a),
+                                 "active_stt": str(cfg.get("active_stt") or ""),
+                                 "providers": providers})
+                return
+            if path == "/api/mcp/audio_transcribe":
+                name = str((q.get("name") or [""])[0]).strip()
+                if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}\.(wav|mp3|m4a|ogg|webm|flac)", name or "", re.I):
+                    self._json(400, {"error": "invalid audio name"})
+                    return
+                fp = (self.store.root / "data" / "audio" / name).resolve()
+                root_a = (self.store.root / "data" / "audio").resolve()
+                if not str(fp).startswith(str(root_a) + os.sep) or not fp.is_file():
+                    self._json(404, {"error": "audio not found"})
+                    return
+                try:
+                    import sys as _sys
+                    lib = str(self.store.root / "lib")
+                    if lib not in _sys.path:
+                        _sys.path.insert(0, lib)
+                    import voice_service
+                    ok, text = voice_service.stt_transcribe(str(fp))
+                except Exception as exc:  # noqa: BLE001
+                    self._json(500, {"ok": False, "error": "voice service unavailable", "detail": str(exc)[:160]})
+                    return
+                bucket.append(now_ts)
+                self._json(200 if ok else 502, {"ok": bool(ok), "name": name,
+                                                 "text": self._mcp_clean(text) if ok else "",
+                                                 "error": "" if ok else self._mcp_clean(text)})
+                return
+            if path == "/api/mcp/ai_sessions" or path.startswith("/api/mcp/ai_session/"):
+                if path not in ("/api/mcp/ai_sessions",) and path.startswith("/api/mcp/ai_session/"):
+                    sid = urllib.parse.unquote(path[len("/api/mcp/ai_session/"):].strip("/"))
+                    admins = [u for u in self.store.users() if str(u.get("role") or "") == "admin"]
+                    if not admins:
+                        self._json(404, {"error": "session not found"})
+                        return
+                    item = self.store.ai_session_get(sid, int(admins[0]["id"]))
+                    if not item:
+                        self._json(404, {"error": "session not found"})
+                        return
+                    bucket.append(now_ts)
+                    self._json(200, {"session": self._mcp_clean(item)})
+                    return
+                if path == "/api/mcp/ai_sessions":
+                    admins = [u for u in self.store.users() if str(u.get("role") or "") == "admin"]
+                    bucket.append(now_ts)
+                    self._json(200, {"sessions": self.store.ai_sessions(int(admins[0]["id"])) if admins else []})
+                    return
+            if path == "/api/mcp/logs_tail":
+                name = str((q.get("name") or [""])[0]).strip()
+                try:
+                    lines = max(1, min(300, int((q.get("lines") or ["80"])[0])))
+                    content = self._log_tail(name, lines)
+                except FileNotFoundError:
+                    self._json(404, {"error": "log not found"})
+                    return
+                except ValueError as exc:
+                    self._json(400, {"error": str(exc)})
+                    return
+                bucket.append(now_ts)
+                self._json(200, {"name": name, "lines": lines,
+                                 "content": self._mcp_clean(content)})
+                return
+            if path == "/api/mcp/camera_recording_frame":
+                dev_id = str((q.get("device_id") or [""])[0]).strip()
+                name = str((q.get("name") or [""])[0]).strip()
+                try:
+                    at = float((q.get("at") or ["0"])[0])
+                except ValueError:
+                    at = 0.0
+                at = max(0.0, min(3600.0, at))
+                code, raw, ctype = self._camera_recording_frame(dev_id, name, at)
+                bucket.append(now_ts)
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            if path == "/api/mcp/camera_snapshot":
+                dev_id = str((q.get("device_id") or [""])[0]).strip()
+                if not dev_id:
+                    self._json(400, {"error": "device_id required"})
+                    return
+                bucket.append(now_ts)
+                client = self._mcp_client() or "mcp"
+                self.store.event("mcp", "camera_snapshot device=%s client=%s" % (dev_id[:60], client))
+                code, raw, ctype = self._camera_snapshot(dev_id)
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            if path not in ("/api/mcp/devices", "/api/mcp/security", "/api/mcp/events",
+                            "/api/mcp/c_status", "/api/mcp/c_events", "/api/mcp/cameras",
+                            "/api/mcp/alerts", "/api/mcp/alerts_status", "/api/mcp/scenes",
+                            "/api/mcp/weather", "/api/mcp/diagnostics", "/api/mcp/logs",
+                            "/api/mcp/settings_safe", "/api/mcp/apps", "/api/mcp/plugins",
+                            "/api/mcp/backups", "/api/mcp/ai_sessions",
+                            "/api/mcp/camera_recordings"):
                 self._json(404, {"error": "not found"})
                 return
             bucket.append(now_ts)
             client = self._mcp_client() or "mcp"
             self.store.event("mcp", f"{path[:80]} client={client} ip={self.client_address[0]}")
             try:
-                self._json(200, self._mcp_route(path))
+                self._json(200, self._mcp_route(path, q))
             except Exception as exc:  # noqa: BLE001
                 self._json(500, {"error": "mcp internal", "detail": str(exc)[:200]})
             return
@@ -1649,6 +2358,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
         path = u.path
+        if path in ("/mcp", "/mcp/"):
+            self._mcp_http()
+            return
         if not self._origin_ok():
             self._json(403, {"error": "bad origin"})
             return
@@ -1877,6 +2589,24 @@ class Handler(BaseHTTPRequestHandler):
             self.store.event("mcp", f"revoked token for {client} by {usr['username']}")
             self._json(200, {"ok": True, "client": client})
             return
+        if path == "/api/mcp/action_request":
+            if not self._mcp_configured():
+                self._json(503, {"error": "mcp_not_configured"})
+                return
+            if not self._mcp_ok():
+                self._json(401, {"error": "mcp token required"})
+                return
+            now_ts = time.time()
+            bucket = Handler.mcp_rate.setdefault(self.client_address[0], [])
+            bucket[:] = [t for t in bucket if now_ts - t < 60]
+            if len(bucket) >= 60:
+                self._json(429, {"error": "mcp rate limited"})
+                return
+            bucket.append(now_ts)
+            client = self._mcp_client() or "mcp"
+            self.store.event("mcp", f"/api/mcp/action_request client={client} ip={self.client_address[0]}")
+            self._json(200, self._mcp_action_request(body))
+            return
         if path == "/api/mcp/device_request":
             if not self._mcp_configured():
                 self._json(503, {"error": "mcp_not_configured"})
@@ -1918,6 +2648,20 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if time.time() - float(item.get("created", 0)) > 120:
                 self._json(410, {"error": "pending expired"})
+                return
+            if item.get("action") == "camera_delete" and not self._root_ok():
+                Handler.mcp_pending[pid] = item
+                self._json(403, {"error": "root key required", "code": "root_key_required"})
+                return
+            if item.get("action"):
+                try:
+                    result = self._mcp_execute_action(item)
+                except Exception as exc:  # noqa: BLE001
+                    self.store.event("mcp", "action failed %s: %s" % (item.get("action"), str(exc)[:120]))
+                    self._json(502, {"ok": False, "error": "action failed", "detail": str(exc)[:200]})
+                    return
+                self.store.event("mcp", "approved action=%s by %s" % (item.get("action"), usr["username"]))
+                self._json(200 if result.get("ok") else 502, result if result.get("ok") else {"ok": False, "error": "action failed", "detail": result})
                 return
             if self.manager is None:
                 self._json(503, {"error": "device manager unavailable"})
@@ -2238,6 +2982,13 @@ class Handler(BaseHTTPRequestHandler):
             self.store.event("user", f"created {role} {uname}")
             self._json(200, {"ok": True, "id": uid})
             return
+        if path == "/api/oobe/complete":
+            usr2 = self._require("admin")
+            if not usr2:
+                return
+            ok, result = self._oobe_complete(usr2, body)
+            self._json(200 if ok else 400, result)
+            return
         if path == "/api/settings":
             if usr["role"] != "admin":
                 self._json(403, {"error": "admin required"})
@@ -2245,7 +2996,8 @@ class Handler(BaseHTTPRequestHandler):
             allowed = ("ha_url", "ha_token", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "mqtt_prefix", "miio_devices",
                        "notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_from",
                        "weather_city",
-                       "sms_provider", "sms_key", "sms_url", "alert_action_webhook", "recording_keep_days", "display_name", "language")
+                       "sms_provider", "sms_key", "sms_url", "alert_action_webhook", "recording_keep_days", "display_name", "language",
+                       "ai_model", "ai_thinking_mode", "ai_show_tools", "ai_show_thinking")
             for k, v in (body or {}).items():
                 if k not in allowed:
                     continue
@@ -2254,6 +3006,12 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if k == "display_name" and len(str(v)) > 64:
                     self._json(400, {"error": "设备名最长 64 字"})
+                    return
+                if k == "ai_model" and str(v) not in ("", "deepseek-v4-flash", "deepseek-v4-pro"):
+                    self._json(400, {"error": "ai_model 只支持 deepseek-v4-flash/deepseek-v4-pro"})
+                    return
+                if k == "ai_thinking_mode" and str(v) not in ("auto", "off", "low", "high"):
+                    self._json(400, {"error": "ai_thinking_mode 只支持 auto/off/low/high"})
                     return
                 self.store.setting_set(k, str(v))
             self.store.event("settings", "updated adapters")
@@ -2312,6 +3070,30 @@ class Handler(BaseHTTPRequestHandler):
             self.store.event("security", f"level={level}")
             self._json(200, {"ok": True, "level": level})
             return
+        if path == "/api/ai/sessions":
+            usr = self._require("admin")
+            if not usr:
+                return
+            title = str(body.get("title") or "新会话").strip()[:80] or "新会话"
+            model = str(body.get("model") or self.store.setting_get("ai_model", "") or "").strip()
+            thinking = str(body.get("thinking_mode") or self.store.setting_get("ai_thinking_mode", "auto") or "auto")
+            sid = self.store.ai_session_create(int(usr["id"]), title, model, thinking)
+            self._json(200, {"ok": True, "session_id": sid, "title": title})
+            return
+        if path.startswith("/api/ai/sessions/") and path.endswith("/rename"):
+            usr = self._require("admin")
+            if not usr:
+                return
+            sid = urllib.parse.unquote(path[len("/api/ai/sessions/"):-len("/rename")].strip("/"))
+            title = str(body.get("title") or "").strip()[:80]
+            if not title:
+                self._json(400, {"error": "title required"})
+                return
+            if not self.store.ai_session_rename(sid, int(usr["id"]), title):
+                self._json(404, {"error": "session not found"})
+                return
+            self._json(200, {"ok": True, "session_id": sid, "title": title})
+            return
         if path == "/api/ai/providers":
             usr = self._require()
             if not usr:
@@ -2336,6 +3118,7 @@ class Handler(BaseHTTPRequestHandler):
             if r.get("status") != "ok":
                 self._json(502, {"error": "保存失败", "detail": r.get("msg") or r})
                 return
+            self.store.setting_set("ai_legacy", "1")
             self.store.event("settings", "ai provider saved: " + pid)
             self._json(200, {"ok": True, "data": r.get("data") or {}})
             return
@@ -2351,6 +3134,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "需要 id"})
                 return
             r = self._ai_call("provider_remove", id=pid)
+            if r.get("status") == "ok":
+                left = self._legacy_provider_state()
+                if not left or not self._legacy_has_custom(left[0]):
+                    self.store.setting_set("ai_legacy", "")
             self._json(200 if r.get("status") == "ok" else 502, {"ok": r.get("status") == "ok", "data": r.get("data") or {}, "detail": r.get("msg")})
             return
         if path == "/api/ai/active":
@@ -2362,6 +3149,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             pid = str(body.get("id") or "").strip()
             r = self._ai_call("model_switch", model_id=pid)
+            if r.get("status") == "ok":
+                self.store.setting_set("ai_legacy", "1")
             self._json(200 if r.get("status") == "ok" else 400, {"ok": r.get("status") == "ok", "detail": r.get("msg")})
             return
         if path == "/api/ai/test":
@@ -2517,12 +3306,17 @@ class Handler(BaseHTTPRequestHandler):
                           or not re.fullmatch(r"[A-Za-z0-9_./-]{1,200}", entry)):
                 self._json(400, {"error": "entry 只能是相对路径，且不能含 .."})
                 return
+            tui_page = str(man.get("tui_page") or "").strip()[:32]
+            if tui_page and tui_page not in APP_TUI_PAGES:
+                self._json(400, {"error": "tui_page 只能是内置终端页面"})
+                return
             pdir = self.store.root / "plugins"
             pdir.mkdir(parents=True, exist_ok=True)
             payload = {"id": pid, "name": str(man.get("name") or pid)[:64],
                        "version": str(man.get("version") or "")[:32],
                        "description": str(man.get("description") or "")[:300],
                        "entry": entry,
+                       "tui_page": tui_page,
                        "enabled": man.get("enabled") if isinstance(man.get("enabled"), bool) else True}
             fd, tname = tempfile.mkstemp(prefix=".plugin-" + pid + "-", suffix=".tmp", dir=str(pdir))
             try:
@@ -2540,6 +3334,25 @@ class Handler(BaseHTTPRequestHandler):
                     pass
             self.store.event("settings", "plugin imported: " + pid)
             self._json(200, {"ok": True, "plugin": payload})
+            return
+        if path == "/api/plugins/uninstall":
+            usr = self._require()
+            if not usr:
+                return
+            if usr["role"] != "admin":
+                self._json(403, {"error": "admin required"})
+                return
+            pid = str(body.get("id") or "").strip()
+            if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", pid):
+                self._json(400, {"error": "invalid plugin id"})
+                return
+            pfile = self.store.root / "plugins" / (pid + ".json")
+            if not pfile.is_file():
+                self._json(404, {"error": "plugin not found"})
+                return
+            pfile.unlink()
+            self.store.event("settings", "plugin uninstalled: " + pid)
+            self._json(200, {"ok": True, "id": pid})
             return
         if path == "/api/options":
             usr = self._require()
@@ -2726,7 +3539,40 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "empty"})
                 return
             gw = getattr(self, "dsh_gateway", None)
-            if gw is not None and getattr(gw, "enabled", False):
+            engine = self.resolve_ai_engine()
+            use_dsh = engine.get("engine") == "dsh" and gw is not None and getattr(gw, "enabled", False)
+            surface = str(body.get("surface") or body.get("channel") or "api")[:32]
+            input_mode = normalize_channel(str(body.get("input_mode") or body.get("modality") or ""), surface)
+            speech_limit = 120 if input_mode == "voice" else 240
+            mode = str(self.store.setting_get("ai_thinking_mode", "auto") or "auto")
+            thinking = classify_thinking(text) if mode == "auto" else (mode if mode in ("off", "low", "high") else "off")
+            ai_model = str(self.store.setting_get("ai_model", "") or "").strip()
+            user_key = str(_cu["username"] or "admin")
+            uid = int(_cu["id"])
+            app_session_id = str(body.get("session_id") or "").strip()
+            if app_session_id:
+                session = self.store.ai_session_get(app_session_id, uid)
+                if not session:
+                    self._json(404, {"error": "session not found"})
+                    return
+            else:
+                app_session_id = self.store.ai_session_create(uid, "新会话", ai_model, thinking)
+                session = self.store.ai_session_get(app_session_id, uid) or {"messages": [], "title": "新会话"}
+            history = session.get("messages") or []
+            engine_key = "%s:%s:%s:%s" % (engine.get("engine") or "", engine.get("active") or "", thinking, ai_model)
+            state_key = "%d:%s" % (uid, app_session_id)
+            context = self._ai_session_context(history, state_key, engine_key)
+            fresh = bool(context)
+            if context:
+                epoch = int(Handler.ai_context_epoch.get(state_key, 0)) + 1
+                Handler.ai_context_epoch[state_key] = epoch
+            else:
+                epoch = int(Handler.ai_context_epoch.get(state_key, 0))
+            legacy_session = "web-%s-%s-%d" % (user_key, app_session_id, epoch)
+            if not history and str(session.get("title") or "") in ("", "新会话"):
+                self.store.ai_session_rename(app_session_id, uid, text[:40] or "新会话")
+            self.store.ai_session_add_message(app_session_id, uid, "user", text)
+            if use_dsh:
                 if body.get("async") is True:
                     turn_id = secrets.token_urlsafe(18)
                     username = str(_cu["username"] or "admin")
@@ -2741,33 +3587,108 @@ class Handler(BaseHTTPRequestHandler):
                                 Handler.dsh_turns.pop(k, None)
                             if len(Handler.dsh_turns) <= 96:
                                 break
-                    Handler.dsh_turns[turn_id] = {"state": "running", "created": now_ts, "username": username}
+                    Handler.dsh_turns[turn_id] = {"state": "running", "created": now_ts,
+                                                  "username": username, "progress": []}
 
                     def _work():
+                        def on_progress(ev):
+                            item = Handler.dsh_turns.get(turn_id)
+                            if isinstance(item, dict):
+                                item.setdefault("progress", []).append(ev)
                         try:
-                            out = self._dsh_chat(gw, text, "dsh:" + username)
+                            out = self._dsh_chat(gw, text, "dsh:%d:%s" % (uid, app_session_id),
+                                                 channel=input_mode, surface=surface,
+                                                 on_progress=on_progress,
+                                                 reasoning_effort=thinking,
+                                                 context=context, fresh=fresh, model=ai_model)
                             if out.get("ok"):
                                 out["display"] = {"markdown": out.get("reply", "")}
-                                out["speech"] = self._speech_text(out.get("reply", ""))
-                            Handler.dsh_turns[turn_id] = {"state": "done", "created": now_ts, "username": username, "result": out}
+                                out["speech"] = self._speech_text(out.get("reply", ""), speech_limit)
+                                self.store.ai_session_add_message(app_session_id, uid, "assistant",
+                                                                  out.get("reply", ""), out.get("progress") or [])
+                                self.store.ai_session_set_meta(app_session_id, uid, model=ai_model,
+                                                               thinking_mode=thinking,
+                                                               dsh_session_id=out.get("session_id", ""))
+                                Handler.ai_engine_seen[state_key] = engine_key
+                            Handler.dsh_turns[turn_id] = {"state": "done", "created": now_ts,
+                                                          "username": username,
+                                                          "progress": out.get("progress") or [],
+                                                          "result": out}
                         except Exception as exc:  # noqa: BLE001
-                            Handler.dsh_turns[turn_id] = {"state": "done", "created": now_ts, "username": username, "result": {"ok": False, "code": "DSH_ERROR", "message": str(exc)[:300]}}
+                            Handler.dsh_turns[turn_id] = {"state": "done", "created": now_ts,
+                                                          "username": username,
+                                                          "result": {"ok": False, "code": "DSH_ERROR", "message": str(exc)[:300]}}
 
                     threading.Thread(target=_work, daemon=True).start()
-                    self._json(202, {"ok": True, "async": True, "turn_id": turn_id})
+                    self._json(202, {"ok": True, "async": True, "turn_id": turn_id,
+                                     "input_mode": input_mode, "surface": surface,
+                                     "thinking": thinking, "session_id": app_session_id})
                     return
-                res = self._dsh_chat(gw, text, "dsh:" + str(_cu["username"] or "admin"))
+                res = self._dsh_chat(gw, text, "dsh:%d:%s" % (uid, app_session_id),
+                                     channel=input_mode, surface=surface,
+                                     reasoning_effort=thinking, context=context, fresh=fresh, model=ai_model)
                 if not res.get("ok"):
                     self._json(503, {"error": "ai_unavailable", "code": res.get("code"), "detail": res.get("message", ""), "retryable": bool(res.get("retryable"))})
                     return
                 reply = res.get("reply", "")
-                self._json(200, {"reply": reply, "session_id": res.get("session_id"), "display": {"markdown": reply}, "speech": self._speech_text(reply)})
+                self.store.ai_session_add_message(app_session_id, uid, "assistant", reply,
+                                                  res.get("progress") or [])
+                self.store.ai_session_set_meta(app_session_id, uid, model=ai_model,
+                                               thinking_mode=thinking, dsh_session_id=res.get("session_id", ""))
+                Handler.ai_engine_seen[state_key] = engine_key
+                self._json(200, {"reply": reply, "session_id": app_session_id,
+                                 "dsh_session_id": res.get("session_id"),
+                                 "display": {"markdown": reply},
+                                 "speech": self._speech_text(reply, speech_limit),
+                                 "progress": res.get("progress", []),
+                                 "input_mode": input_mode, "surface": surface,
+                                 "thinking": thinking})
                 return
-            ok, reply = self._chat(text, session_id="web-" + str(_cu["username"] or "admin"))
+            if body.get("async") is True:
+                turn_id = secrets.token_urlsafe(18)
+                username = str(_cu["username"] or "admin")
+                now_ts = time.time()
+                Handler.dsh_turns[turn_id] = {"state": "running", "created": now_ts,
+                                              "username": username, "progress": []}
+
+                def _work_legacy():
+                    try:
+                        ok, reply = self._chat(text, session_id=legacy_session,
+                                               channel=input_mode, context=context)
+                        if ok:
+                            self.store.ai_session_add_message(app_session_id, uid, "assistant", reply)
+                            self.store.ai_session_set_meta(app_session_id, uid, model=ai_model,
+                                                           thinking_mode=thinking)
+                            Handler.ai_engine_seen[state_key] = engine_key
+                            out = {"ok": True, "reply": reply,
+                                   "display": {"markdown": reply},
+                                   "speech": self._speech_text(reply, speech_limit)}
+                        else:
+                            out = {"ok": False, "code": "AI_UNAVAILABLE", "message": reply}
+                    except Exception as exc:  # noqa: BLE001
+                        out = {"ok": False, "code": "AI_ERROR", "message": str(exc)[:300]}
+                    Handler.dsh_turns[turn_id] = {"state": "done", "created": now_ts,
+                                                  "username": username, "progress": [],
+                                                  "result": out}
+
+                threading.Thread(target=_work_legacy, daemon=True).start()
+                self._json(202, {"ok": True, "async": True, "turn_id": turn_id,
+                                 "input_mode": input_mode, "surface": surface,
+                                 "session_id": app_session_id})
+                return
+            ok, reply = self._chat(text, session_id=legacy_session,
+                                   channel=input_mode, context=context)
             if not ok:
                 self._json(502, {"error": "ai_unavailable", "detail": reply})
                 return
-            self._json(200, {"reply": reply, "display": {"markdown": reply}, "speech": self._speech_text(reply)})
+            self.store.ai_session_add_message(app_session_id, uid, "assistant", reply)
+            self.store.ai_session_set_meta(app_session_id, uid, model=ai_model,
+                                           thinking_mode=thinking)
+            Handler.ai_engine_seen[state_key] = engine_key
+            self._json(200, {"reply": reply, "session_id": app_session_id,
+                             "display": {"markdown": reply},
+                             "speech": self._speech_text(reply, speech_limit),
+                             "input_mode": input_mode, "surface": surface})
             return
         self._json(404, {"error": "not found"})
 
@@ -2784,6 +3705,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         usr = self._require()
         if not usr:
+            return
+        if u.path.startswith("/api/ai/sessions/"):
+            usr = self._require("admin")
+            if not usr:
+                return
+            sid = urllib.parse.unquote(u.path[len("/api/ai/sessions/"):].strip("/"))
+            if not sid or "/" in sid:
+                self._json(404, {"error": "session not found"})
+                return
+            if not self.store.ai_session_delete(sid, int(usr["id"])):
+                self._json(404, {"error": "session not found"})
+                return
+            self._json(200, {"ok": True, "session_id": sid})
             return
         if u.path.startswith("/api/cameras/") and "/recordings/" in u.path:
             if not self._require("admin"):
@@ -2910,6 +3844,52 @@ class Handler(BaseHTTPRequestHandler):
             return {"status": "error", "code": "daemon_unavailable", "msg": str(e)}
 
     # ---- AI 引擎（经 run/ai.sock，仅 admin 写） ----
+    def _legacy_provider_state(self):
+        """Return (providers, active) from the legacy provider registry.
+
+        The legacy ai_server owns provider.json and the chat fallback.  DSH has
+        a single runtime provider; when the registry has configured providers
+        we route chat through that registry so provider add/switch/remove are
+        real instead of silently editing a parallel config.
+        """
+        r = self._ai_call("provider_list")
+        if r.get("status") != "ok":
+            return None
+        data = r.get("data") if isinstance(r.get("data"), dict) else {}
+        providers = data.get("providers")
+        if not isinstance(providers, list):
+            return None
+        active = str(data.get("active") or "")
+        if providers and not any(str(p.get("id") or "") == active for p in providers):
+            active = str(providers[0].get("id") or "")
+        return providers, active
+
+    @staticmethod
+    def _legacy_has_custom(providers) -> bool:
+        """True when the registry has a provider beyond legacy auto defaults."""
+        auto = {"ollama", "deepseek"}
+        return any(str((p or {}).get("id") or "") not in auto for p in (providers or []))
+
+    def resolve_ai_engine(self) -> dict:
+        """Resolve the active chat engine with one consistent result for all routes."""
+        gw = getattr(self, "dsh_gateway", None)
+        dsh_enabled = bool(gw and getattr(gw, "enabled", False))
+        health = getattr(gw, "health", None) if gw is not None else None
+        h = health() if callable(health) else {}
+        if not isinstance(h, dict):
+            h = {}
+        dsh_ready = bool(h.get("ready"))
+        legacy = self._legacy_provider_state()
+        providers, active = legacy if legacy else ([], "")
+        flag = str(self.store.setting_get("ai_legacy", "") or "") == "1"
+        res = choose_ai_engine(dsh_enabled, dsh_ready, providers, active, flag)
+        res["providers"] = providers
+        res["active"] = res.get("active") or active
+        res["dsh_enabled"] = dsh_enabled
+        res["dsh_ready"] = dsh_ready
+        res["detail"] = (h.get("last_error") or "") if dsh_enabled and not dsh_ready else ""
+        return res
+
     def _ai_call(self, cmd: str, **params) -> dict:
         """向 ai_server 的 Unix socket 发一条命令，返回原始 JSON。
 
@@ -3169,6 +4149,40 @@ class Handler(BaseHTTPRequestHandler):
             for f in sorted(root.glob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True)[:200]:
                 out.append({"name": f.name, "size": f.stat().st_size, "mtime": int(f.stat().st_mtime)})
         return out
+
+    def _camera_recording_frame(self, dev_id: str, name: str = "", at: float = 0.0) -> tuple[int, bytes, str]:
+        dev = self.store.get_device(dev_id)
+        if not dev or str(dev.get("type") or "") != "camera":
+            return 404, json.dumps({"error": "camera not found"}).encode(), "application/json"
+        try:
+            if not name:
+                recs = self._camera_recordings(dev_id)
+                if not recs:
+                    return 404, json.dumps({"error": "no recordings"}).encode(), "application/json"
+                name = str(recs[0].get("name") or "")
+            fp = self._camera_recording_path(dev_id, name)
+        except (ValueError, FileNotFoundError):
+            return 404, json.dumps({"error": "recording not found"}).encode(), "application/json"
+        exe = os.environ.get("LINGOS_FFMPEG", "ffmpeg")
+        if not shutil.which(exe):
+            return 501, json.dumps({"error": "ffmpeg not installed"}).encode(), "application/json"
+        fd, tmp = tempfile.mkstemp(prefix="lingos-frame-", suffix=".jpg")
+        os.close(fd)
+        try:
+            cmd = [exe, "-hide_banner", "-loglevel", "error", "-y", "-ss", str(at),
+                   "-i", str(fp), "-frames:v", "1", "-q:v", "2", tmp]
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
+            raw = Path(tmp).read_bytes() if Path(tmp).is_file() else b""
+            if raw and raw.startswith(b"\xff\xd8"):
+                return 200, raw, "image/jpeg"
+            return 502, json.dumps({"error": "recording frame failed"}).encode(), "application/json"
+        except Exception:
+            return 502, json.dumps({"error": "recording frame failed"}).encode(), "application/json"
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
     def _camera_snapshot(self, dev_id: str) -> tuple[int, bytes, str]:
         """Fetch an admin-configured snapshot URL server-side.
@@ -3670,17 +4684,74 @@ class Handler(BaseHTTPRequestHandler):
             "audit": self.store.events(30),
         }
 
-    def _dsh_chat(self, gw, text: str, session_id: str) -> dict:
-        """Keep one stable LING OS persona and let DshGateway own the DSH
-        session identity; never create dsh:admin:r<timestamp> churn here."""
-        prompt = (
-            "你是 LING OS 的家庭管家，服务这个家的管理员。"
-            "回答要简洁、可执行，不要自称 OpenAI 或其他公司的助手。"
-            "用户消息：\n" + str(text or "")
-        )
-        return gw.chat(prompt, session_id=session_id)
+    @staticmethod
+    def _ai_session_context(messages, key: str, engine_key: str) -> str:
+        prev = Handler.ai_engine_seen.get(key, "")
+        if prev == engine_key or not messages:
+            return ""
+        lines = ["以下是本会话之前的对话，仅用于保持上下文，不要重复："]
+        shown = 0
+        for m in messages[-12:]:
+            role = str(m.get("role") or "")
+            text = str(m.get("text") or "")
+            if role == "user":
+                lines.append("用户：" + text[:240])
+                shown += 1
+            elif role == "assistant":
+                lines.append("助手：" + text[:800])
+                shown += 1
+        if shown == 0:
+            return ""
+        lines += ["", "当前用户消息："]
+        return "\n".join(lines) + "\n"
 
-    def _speech_text(self, text: str) -> dict:
+    @staticmethod
+    def _ai_history_prefix(username: str, engine_key: str) -> str:
+        prev = Handler.ai_engine_seen.get(username, "")
+        if not prev or prev == engine_key:
+            return ""
+        history = Handler.ai_history.get(username) or []
+        if not history:
+            return ""
+        lines = ["以下是本会话之前的对话，仅用于保持上下文，不要重复："]
+        for q, a in history[-6:]:
+            lines.append("用户：" + str(q)[:240])
+            lines.append("助手：" + str(a)[:800])
+        lines += ["", "当前用户消息："]
+        return "\n".join(lines) + "\n"
+
+    @staticmethod
+    def _ai_record(username: str, engine_key: str, user_text: str, reply: str) -> None:
+        hist = Handler.ai_history.setdefault(username, [])
+        hist.append((str(user_text), str(reply)))
+        Handler.ai_history[username] = hist[-12:]
+        Handler.ai_engine_seen[username] = engine_key
+
+    def _dsh_chat(self, gw, text: str, session_id: str, channel: str = "text",
+                  surface: str = "api", on_progress=None, reasoning_effort=None,
+                  context: str = "", fresh: bool = False, model: str = "") -> dict:
+        """Send only the channel tag + user text; base persona is the DSH system prompt.
+
+        DshGateway owns the DSH session identity; never create dsh:admin:r<timestamp>
+        churn here.  The channel tag lets the system prompt choose voice/text rules.
+        """
+        prompt = channel_prefix(channel) + str(context or "") + str(text or "")
+        kwargs = {}
+        try:
+            params = inspect.signature(gw.chat).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "on_progress" in params:
+            kwargs["on_progress"] = on_progress
+        if reasoning_effort is not None and "reasoning_effort" in params:
+            kwargs["reasoning_effort"] = reasoning_effort
+        if fresh and "fresh" in params:
+            kwargs["fresh"] = True
+        if model and "model" in params:
+            kwargs["model"] = model
+        return gw.chat(prompt, session_id=session_id, **kwargs)
+
+    def _speech_text(self, text: str, max_chars: int = 240) -> dict:
         raw = str(text or "")
         raw = re.sub(r"```.*?```", " ", raw, flags=re.S)
         raw = re.sub(r"`([^`]*)`", r"\1", raw)
@@ -3688,9 +4759,10 @@ class Handler(BaseHTTPRequestHandler):
         raw = re.sub(r"https?://\S+", " ", raw)
         raw = re.sub(r"[#>*_~|]", " ", raw)
         raw = re.sub(r"\s+", " ", raw).strip()
-        return {"text": raw[:240], "interruptible": True}
+        return {"text": raw[:max(1, int(max_chars))], "interruptible": True}
 
-    def _chat(self, text: str, session_id: str = "default") -> tuple[bool, str]:
+    def _chat(self, text: str, session_id: str = "default", channel: str = "text",
+              context: str = "") -> tuple[bool, str]:
         """返回 (ok, text)。连不上 AI 服务时 ok=False，由调用方映射 502，不按文本猜。
 
         nook_ask 是同步 LLM + 工具轮，可能跑几十秒：socket 与前端请求都放宽到 120s。
@@ -3701,7 +4773,8 @@ class Handler(BaseHTTPRequestHandler):
             s.settimeout(120)
             s.connect(sock_path)
             # ai_server 的对话入口是 nook_ask（参数 prompt），不是 chat
-            s.sendall((json.dumps({"cmd": "nook_ask", "params": {"prompt": text, "session_id": session_id}}, ensure_ascii=False) + "\n").encode())
+            prompt = channel_prefix(channel) + str(context or "") + str(text or "")
+            s.sendall((json.dumps({"cmd": "nook_ask", "params": {"prompt": prompt, "session_id": session_id}}, ensure_ascii=False) + "\n").encode())
             data = b""
             while len(data) < 2 * 1024 * 1024:
                 chunk = s.recv(65536)
@@ -3732,6 +4805,54 @@ class Handler(BaseHTTPRequestHandler):
             return True, json.dumps(obj, ensure_ascii=False)[:2000]
         except Exception as e:
             return False, f"AI 服务暂未连接（{e}）。"
+
+    def _oobe_done(self) -> bool:
+        # Web OOBE requires its shared marker; the old TUI-only marker must not
+        # suppress the Windows-style first-run wizard on the Web portal.
+        return (self.store.root / "state" / "oobe.json").is_file()
+
+    def _oobe_complete(self, usr, body: dict) -> tuple[bool, dict]:
+        language = str(body.get("language") or "zh").strip()
+        display = str(body.get("display_name") or "").strip()
+        level = str(body.get("security_level") or "L1").strip().upper()
+        city = str(body.get("weather_city") or "").strip()
+        if language not in ("zh", "en"):
+            return False, {"error": "language must be zh/en"}
+        if not display or len(display) > 64:
+            return False, {"error": "display_name 1-64 chars required"}
+        if level not in LEVELS:
+            return False, {"error": "invalid security level"}
+        if len(city) > 64:
+            return False, {"error": "weather_city too long"}
+        self.store.setting_set("language", language)
+        self.store.setting_set("display_name", display)
+        self.store.setting_set("weather_city", city)
+        self.store.write_policy(level)
+        self.store.event("oobe", "completed by %s language=%s level=%s" % (usr["username"], language, level))
+        root = self.store.root / "state"
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / "oobe.json"
+        tmp = path.with_suffix(".json.tmp")
+        payload = {"completed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                   "by": usr["username"], "version": 1}
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+        return True, {"ok": True, "done": True}
+
+    def _mcp_plugins(self) -> list:
+        pdir = self.store.root / "plugins"
+        items = []
+        if pdir.is_dir():
+            for f in sorted(pdir.glob("*.json")):
+                try:
+                    d = json.loads(f.read_text(encoding="utf-8"))
+                    items.append({"id": str(d.get("id") or f.stem), "name": str(d.get("name") or f.stem),
+                                  "version": str(d.get("version") or ""), "enabled": bool(d.get("enabled", True)),
+                                  "tui_page": str(d.get("tui_page") or "")})
+                except Exception:
+                    continue
+        return items
 
     def _mcp_clean(self, value):
         if isinstance(value, dict):
@@ -3802,6 +4923,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path in ("/", "/next"):
             path = "/app.html"
+        elif path == "/oobe":
+            path = "/oobe.html"
         rel = path.lstrip("/")
         if ".." in Path(rel).parts:
             self._json(400, {"error": "bad path"})
@@ -3937,6 +5060,9 @@ def main() -> int:
     ap.add_argument("--tls-cert", default=os.environ.get("LINGOS_WEB_TLS_CERT", ""))
     ap.add_argument("--tls-key", default=os.environ.get("LINGOS_WEB_TLS_KEY", ""))
     args = ap.parse_args()
+    if not os.environ.get("LINGOS_WEB_URL"):
+        scheme = "https" if args.lan and os.environ.get("LINGOS_WEB_ALLOW_INSECURE_LAN") != "1" else "http"
+        os.environ["LINGOS_WEB_URL"] = "%s://127.0.0.1:%d" % (scheme, args.port)
     root = Path(args.root).resolve()
     web = Path(args.web).resolve() if args.web else (Path(__file__).resolve().parents[2] / "webdesk")
     if not web.is_dir():
@@ -3971,6 +5097,9 @@ def main() -> int:
     Handler.c_bridge = CBridge(root)
     Handler.dsh_gateway = DshGateway(root) if DshGateway is not None else None
     Handler.mcp_token = os.environ.get("LINGOS_MCP_TOKEN", "").strip()
+    if not Handler.mcp_token:
+        Handler.mcp_token = secrets.token_urlsafe(32)
+        os.environ["LINGOS_MCP_TOKEN"] = Handler.mcp_token
     Handler.mcp_token_previous = os.environ.get("LINGOS_MCP_TOKEN_PREVIOUS", "").strip()
     try:
         raw_clients = json.loads(os.environ.get("LINGOS_MCP_CLIENTS", "{}") or "{}")
