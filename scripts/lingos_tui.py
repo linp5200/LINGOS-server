@@ -442,6 +442,15 @@ def _touch_supported() -> bool:
         x in term for x in ("kitty", "wezterm", "sixel", "xterm-kitty"))
 
 
+APP_ICONS = {"home": "⌂", "devices": "◉", "files": "▤", "security": "⛨",
+             "scenes": "✦", "ai": "✧", "system": "⚙", "mcp": "⇄",
+             "settings": "☰"}
+
+
+def _app_icon(app: dict) -> str:
+    return APP_ICONS.get(str(app.get("id") or ""), "▣")
+
+
 SETTING_LABELS = {
     "language": "语言", "display_name": "设备/家庭名称", "weather_city": "天气城市",
     "ai_model": "AI 模型", "ai_thinking_mode": "思考强度", "ai_show_tools": "显示工具卡",
@@ -659,7 +668,7 @@ class Tui:
                         idx = row_start + col
                         mark = "▍" if idx == self.selected else " "
                         name = str(app.get("name") or app.get("id") or "")
-                        label = f"{mark}{name}"
+                        label = f"{mark}{_app_icon(app)} {name}"
                         if app.get("version"):
                             label += " " + str(app.get("version"))
                         label = label[:max(1, cell - 1)]
@@ -676,7 +685,7 @@ class Tui:
                         kind = "内置"
                     else:
                         kind = "插件 · " + ("启用" if app.get("enabled", True) else "停用")
-                    lines.append(f"{mark}{i+1:2d} [{kind}] {app.get('name') or app.get('id')}  {app.get('version', '')}")
+                    lines.append(f"{mark}{i+1:2d} [{kind}] {_app_icon(app)} {app.get('name') or app.get('id')}  {app.get('version', '')}")
                     self._hit(y + len(lines) - 1, x, width, 1, lambda idx=i: self._open_app_index(idx))
             lines += ["", "Enter 或单击应用打开；触摸模式为横向网格；? 帮助"]
         elif page == "devices":
@@ -1012,7 +1021,7 @@ class Tui:
         subs = self._subviews()
         if subs:
             page_title += " · " + subs[self.subindex][1]
-        self._put(0, 0, " LINGOS", width, curses.A_BOLD | self._color(1))
+        self._put(0, 0, " ▣ LINGOS", width, curses.A_BOLD | self._color(1))
         self._put(0, 18, f"{self.username}  ·  {page_title}", max(0, width - 18), self._color(2))
 
     def _menu(self, height: int, menu_w: int):
