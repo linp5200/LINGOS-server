@@ -14,7 +14,9 @@ use crossterm::{
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 
-const SESSION_FILE: &str = "/LINGOS/state/tui_session.json";
+fn session_file() -> String {
+    std::env::var("LINGOS_TUI_SESSION_FILE").unwrap_or_else(|_| "/LINGOS/state/tui_session.json".into())
+}
 fn icon(name: &str) -> &'static str {
     match name { "概览" => "⌂", "设备" => "◉", "文件" => "▤", "安全" => "⛨",
         "场景" => "✦", "AI 助手" | "AI" => "✧", "系统" => "⚙", "MCP" => "⇄", "设置" => "☰", _ => "▣" }
@@ -24,7 +26,7 @@ fn icon(name: &str) -> &'static str {
 struct Api { base: String, cookie: String }
 impl Api {
     fn new(base: String) -> Self {
-        let cookie = fs::read_to_string(SESSION_FILE).ok()
+        let cookie = fs::read_to_string(session_file()).ok()
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .and_then(|v| v.get("cookie").and_then(|c| c.as_str()).map(str::to_string))
             .unwrap_or_default();
@@ -38,7 +40,7 @@ impl Api {
                 if let Some(c) = raw.split(';').next() {
                     if c.starts_with("lingos_session=") {
                         self.cookie = c.to_string();
-                        let path = std::path::Path::new(SESSION_FILE);
+                        let sf = session_file(); let path = std::path::Path::new(&sf);
                         if let Some(dir) = path.parent() { let _ = fs::create_dir_all(dir); }
                         let _ = fs::write(path, serde_json::json!({"username": username, "cookie": self.cookie}).to_string());
                         #[cfg(unix)] {
@@ -471,7 +473,7 @@ fn main() -> io::Result<()> {
     let base = std::env::args().nth(1).unwrap_or_else(|| "http://127.0.0.1:8083".into());
     if base == "--version" { println!("lingos-tui {}", env!("CARGO_PKG_VERSION")); return Ok(()); }
     if base == "--help" {
-        println!("用法: lingos-tui [http://host:8083]\n环境: LINGOS_TUI_SESSION_FILE 暂未支持；默认会话文件 /LINGOS/state/tui_session.json");
+        println!("用法: lingos-tui [http://host:8083]\n环境: LINGOS_TUI_SESSION_FILE 可覆盖会话文件（默认 /LINGOS/state/tui_session.json）");
         return Ok(());
     }
     let mut app = App::new(Api::new(base));
