@@ -578,6 +578,15 @@ fn main() -> io::Result<()> {
             }
             if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" || app.mode == "dsh" {
                 if k.code == KeyCode::Esc { app.mode = "apps"; app.message.clear(); }
+                if app.mode == "dsh" {
+                    let mode = match k.code { KeyCode::Char('1') => "read-only", KeyCode::Char('2') => "workspace-write", KeyCode::Char('3') => "danger-full-access", _ => "" };
+                    if !mode.is_empty() {
+                        match app.api.post("/api/dsh/sandbox", serde_json::json!({"mode": mode})) {
+                            Ok(_) => { app.load_info("/api/dsh/health", "dsh"); app.message = format!("权限已切换：{mode}（DSH 将按新权限重启）"); }
+                            Err(e) => app.message = format!("权限切换失败：{e}"),
+                        }
+                    }
+                }
                 continue;
             }
             if app.mode == "mcp" {

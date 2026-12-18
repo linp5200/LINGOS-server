@@ -348,6 +348,17 @@ class DshGateway:
             self._last_error = ""
         return True
 
+    def set_sandbox(self, mode: str, workspace: str = "") -> bool:
+        if mode not in ("read-only", "workspace-write", "danger-full-access"):
+            return False
+        if workspace and not os.path.isabs(workspace):
+            return False
+        os.environ["LINGOS_DSH_SANDBOX_MODE"] = mode
+        if workspace:
+            os.environ["LINGOS_DSH_WORKSPACE"] = workspace
+        self.close()
+        return True
+
     def close(self) -> None:
         with self._lock:
             if self._harness is not None:

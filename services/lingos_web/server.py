@@ -2989,6 +2989,18 @@ class Handler(BaseHTTPRequestHandler):
             ok, result = self._oobe_complete(usr2, body)
             self._json(200 if ok else 400, result)
             return
+        if path == "/api/dsh/sandbox":
+            if usr["role"] != "admin":
+                self._json(403, {"error": "admin required"})
+                return
+            gw = getattr(self, "dsh_gateway", None)
+            mode = str((body or {}).get("mode") or "")
+            workspace = str((body or {}).get("workspace") or "")
+            if gw is None or not gw.set_sandbox(mode, workspace):
+                self._json(400, {"error": "mode 只支持 read-only/workspace-write/danger-full-access，workspace 必须是绝对路径"})
+                return
+            self._json(200, {"ok": True, "mode": mode, "workspace": workspace or gw.health().get("workspace", ""), "restart_required": True})
+            return
         if path == "/api/settings":
             if usr["role"] != "admin":
                 self._json(403, {"error": "admin required"})
