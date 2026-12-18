@@ -68,6 +68,14 @@ impl Api {
             Err(e) => Err(e.to_string()),
         }
     }
+    fn delete(&self, path: &str) -> Result<serde_json::Value, String> {
+        let mut req = ureq::delete(&format!("{}{}", self.base, path));
+        if !self.cookie.is_empty() { req = req.set("Cookie", &self.cookie); }
+        match req.call() {
+            Ok(r) => r.into_json::<serde_json::Value>().map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
     fn authed(&self) -> bool { self.get("/api/me").is_ok() }
     fn apps(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -88,10 +96,10 @@ impl Api {
 
 struct App { api: Api, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String> }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool }
 impl App {
     fn new(api: Api) -> Self { Self { api, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new() } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -130,6 +138,19 @@ impl App {
             }
         }
         self.mode = "ai";
+    }
+    fn delete_session(&mut self) {
+        if !self.confirm_delete {
+            self.confirm_delete = true;
+            self.message = "再按一次 Ctrl-D 确认删除当前会话".into();
+            return;
+        }
+        self.confirm_delete = false;
+        if self.ai_session.is_empty() { self.message = "没有可删除的会话".into(); return; }
+        match self.api.delete(&format!("/api/ai/sessions/{}", self.ai_session)) {
+            Ok(_) => { self.ai_index = 0; self.load_ai(); self.message = "会话已删除".into(); }
+            Err(e) => self.message = format!("删除失败：{e}"),
+        }
     }
     fn cycle_model(&mut self) {
         self.ai_model = if self.ai_model == "deepseek-v4-flash" { "deepseek-v4-pro".into() } else { "deepseek-v4-flash".into() };
@@ -408,6 +429,7 @@ fn main() -> io::Result<()> {
                     KeyCode::Char('s') if k.modifiers.contains(KeyModifiers::CONTROL) => app.switch_session(),
                     KeyCode::Char('o') if k.modifiers.contains(KeyModifiers::CONTROL) => app.cycle_model(),
                     KeyCode::Char('t') if k.modifiers.contains(KeyModifiers::CONTROL) => app.cycle_thinking(),
+                    KeyCode::Char('d') if k.modifiers.contains(KeyModifiers::CONTROL) => app.delete_session(),
                     KeyCode::Backspace => { app.ai_input.pop(); }
                     KeyCode::Char(c) => app.ai_input.push(c),
                     _ => {}
