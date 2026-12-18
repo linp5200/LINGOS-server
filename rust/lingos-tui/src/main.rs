@@ -310,7 +310,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 let user = format!("你：{}", q);
                 let pad = w.saturating_sub(user.chars().count());
                 lines.push(Line::styled(format!("{}{}", " ".repeat(pad), user), Style::default().fg(Color::Cyan)));
-                if i + 1 == total {
+                if i + 1 == total && !app.ai_busy {
                     for ev in &app.ai_events {
                         let kind = ev.get("kind").and_then(|x| x.as_str()).unwrap_or("");
                         let text = if kind == "tool" || kind == "tool_result" {
@@ -325,6 +325,21 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 }
                 lines.push(Line::styled(format!("AI：{}", a), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)));
                 lines.push(Line::raw(""));
+            }
+            if app.ai_busy {
+                let user = format!("你：{}", app.ai_pending_text);
+                let pad = w.saturating_sub(user.chars().count());
+                lines.push(Line::styled(format!("{}{}", " ".repeat(pad), user), Style::default().fg(Color::Cyan)));
+                for ev in &app.ai_events {
+                    let kind = ev.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+                    let text = if kind == "tool" || kind == "tool_result" {
+                        format!("{} {}", ev.get("tool").and_then(|x| x.as_str()).unwrap_or("工具"), ev.get("args").and_then(|x| x.as_str()).unwrap_or(""))
+                    } else { ev.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string() };
+                    if text.is_empty() || kind == "delta" { continue; }
+                    let label = match kind { "delta_reasoning" | "reasoning" => "[思考]", "why" => "[说明]", "tool" => "[工具]", "tool_result" => "[完成]", _ => "" };
+                    if !label.is_empty() { lines.push(Line::styled(format!("{} {}", label, text.chars().take(100).collect::<String>()), Style::default().fg(Color::DarkGray))); }
+                }
+                lines.push(Line::styled("AI（生成中）…", Style::default().fg(Color::DarkGray)));
             }
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" AI 对话 · Rust 原型 "));
             f.render_widget(body, chunks[1]);
