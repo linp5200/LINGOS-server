@@ -194,6 +194,8 @@ class DshGateway:
             "model_configured": model_configured,
             "ready": bool(self.enabled and configured and model_configured and self._harness is not None and not stale),
             "profile": self.profile,
+            "sandbox_mode": os.environ.get("LINGOS_DSH_SANDBOX_MODE", "danger-full-access"),
+            "workspace": os.environ.get("LINGOS_DSH_WORKSPACE", str(self.root)),
             "started_at": self._started_at,
             "last_error": self._last_error,
         }
