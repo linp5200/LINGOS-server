@@ -353,7 +353,7 @@ class TuiTest(unittest.TestCase):
         env.update({"TERM": "xterm-256color", "LANG": "C.UTF-8", "LINGOS_TUI_OOBE": "0"})
         master, slave = pty.openpty()
         proc = subprocess.Popen(
-            [sys.executable, str(SCRIPT), "--url", f"http://127.0.0.1:{self.port}", "--no-start"],
+            [sys.executable, str(SCRIPT), "--url", f"http://127.0.0.1:{self.port}", "--no-start", "--root", tempfile.mkdtemp(prefix="lingos-tui-test-")],
             stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
         os.close(slave)
         try:
@@ -469,7 +469,7 @@ class TuiTest(unittest.TestCase):
         env.update({"TERM": "xterm-256color", "LANG": "C.UTF-8", "LINGOS_TUI_OOBE": "0"})
         master, slave = pty.openpty()
         proc = subprocess.Popen(
-            [sys.executable, str(SCRIPT), "--url", f"http://127.0.0.1:{self.port}", "--no-start"],
+            [sys.executable, str(SCRIPT), "--url", f"http://127.0.0.1:{self.port}", "--no-start", "--root", tempfile.mkdtemp(prefix="lingos-tui-test-")],
             stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
         os.close(slave)
         try:
