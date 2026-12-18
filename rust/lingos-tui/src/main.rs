@@ -538,6 +538,12 @@ fn main() -> io::Result<()> {
                         KeyCode::Enter => {
                             let key = app.settings_items.get(app.settings_selected).map(|x| x.0.clone()).unwrap_or_default();
                             let value = app.settings_edit_value.clone();
+                            let secret = key.contains("token") || key.contains("pass") || key.contains("secret") || key.contains("key");
+                            if secret && value.is_empty() {
+                                app.settings_editing = false;
+                                app.message = "敏感项未输入新值，已取消".into();
+                                continue;
+                            }
                             let body = serde_json::json!({ key: value });
                             match app.api.post("/api/settings", body) {
                                 Ok(_) => { app.settings_editing = false; app.load_info("/api/settings", "settings"); app.message = "设置已保存".into(); }
