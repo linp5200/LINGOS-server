@@ -116,8 +116,8 @@ fetch() { # fetch URL OUT — direct first, then GitHub mirror fallbacks
       ;;
   esac
   for cand in "${urls[@]}"; do
-    if command -v wget >/dev/null 2>&1 && wget -q --timeout=10 --tries=1 -O "$out" "$cand" 2>/dev/null; then return 0; fi
-    if command -v curl >/dev/null 2>&1 && curl -fL --retry 2 --retry-all-errors --connect-timeout 6 --max-time 300 -o "$out" "$cand" 2>/dev/null; then return 0; fi
+    if command -v curl >/dev/null 2>&1 && timeout 150 curl -fL --retry 2 --retry-all-errors --connect-timeout 6 --max-time 120 -o "$out" "$cand" 2>/dev/null; then return 0; fi
+    if command -v wget >/dev/null 2>&1 && timeout 150 wget -q --timeout=10 --tries=1 -O "$out" "$cand" 2>/dev/null; then return 0; fi
     rm -f "$out"
   done
   return 1
