@@ -1,0 +1,11 @@
+[package]
+name = "lingos-tui"
+version = "0.1.0"
+edition = "2021"
+description = "LINGOS terminal UI (Rust prototype; reuses the Web API)"
+
+[dependencies]
+ratatui = "0.28"
+crossterm = "0.27"
+serde_json = "1"
+ureq = { version = "2", features = ["json"] }
