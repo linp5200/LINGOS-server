@@ -1,5 +1,5 @@
 //! LINGOS Rust TUI prototype (reuses the existing Web API only).
-use std::{fs, io};
+use std::{fs, io, sync::mpsc, time::Duration};
 use ratatui::{
     backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout},
@@ -20,6 +20,7 @@ fn icon(name: &str) -> &'static str {
         "场景" => "✦", "AI 助手" | "AI" => "✧", "系统" => "⚙", "MCP" => "⇄", "设置" => "☰", _ => "▣" }
 }
 
+#[derive(Clone)]
 struct Api { base: String, cookie: String }
 impl Api {
     fn new(base: String) -> Self {
@@ -94,11 +95,13 @@ impl Api {
     }
 }
 
-struct App { api: Api, apps: Vec<String>, selected: usize, message: String, cols: usize,
+enum AiUpdate { Progress(Vec<serde_json::Value>), Done(String), Error(String) }
+
+struct App { api: Api, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
     ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool }
 impl App {
-    fn new(api: Api) -> Self { Self { api, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
+    fn new(api: Api) -> Self { Self { api, ai_busy: false, ai_rx: None, ai_pending_text: String::new(), apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
         mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
@@ -232,34 +235,58 @@ impl App {
             else { self.message = format!("原型：打开 {}（Rust 页面迁移中）", name); }
         }
     }
+    fn poll_ai(&mut self) {
+        let mut updates = Vec::new();
+        if let Some(rx) = &self.ai_rx {
+            while let Ok(u) = rx.try_recv() { updates.push(u); }
+        }
+        for u in updates {
+            match u {
+                AiUpdate::Progress(p) => self.ai_events = p,
+                AiUpdate::Done(reply) => {
+                    let text = std::mem::take(&mut self.ai_pending_text);
+                    self.ai_history.push((text, reply));
+                    self.ai_busy = false; self.ai_rx = None; self.message = "AI 完成".into();
+                }
+                AiUpdate::Error(e) => { self.ai_busy = false; self.ai_rx = None; self.message = e; }
+            }
+        }
+    }
     fn send_ai(&mut self) {
         let text = self.ai_input.trim().to_string();
-        if text.is_empty() { return; }
+        if text.is_empty() || self.ai_busy { return; }
         self.ai_input.clear();
         match self.api.post("/api/chat", serde_json::json!({"text": text, "session_id": self.ai_session, "async": true})) {
             Ok(v) => {
                 if let Some(sid) = v.get("session_id").and_then(|x| x.as_str()) { self.ai_session = sid.to_string(); }
                 let tid = v.get("turn_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
                 if tid.is_empty() { self.message = "AI 未返回 turn_id".into(); return; }
-                let mut reply = String::new();
-                for _ in 0..1200 {
-                    std::thread::sleep(std::time::Duration::from_millis(200));
-                    let Ok(step) = self.api.get(&format!("/api/dsh/turn?id={tid}")) else { continue; };
-                    if let Some(p) = step.get("progress").and_then(|x| x.as_array()) { self.ai_events = p.clone(); }
-                    if step.get("state").and_then(|x| x.as_str()) == Some("done") {
-                        if let Some(r) = step.get("result") {
-                            reply = r.get("reply").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                            if reply.is_empty() { self.message = format!("AI 失败：{}", r.get("message").and_then(|x| x.as_str()).unwrap_or("unknown")); return; }
+                self.ai_pending_text = text; self.ai_busy = true; self.ai_events.clear(); self.message = "AI 处理中…".into();
+                let api = self.api.clone();
+                let (tx, rx) = mpsc::channel();
+                self.ai_rx = Some(rx);
+                std::thread::spawn(move || {
+                    for _ in 0..1200 {
+                        std::thread::sleep(Duration::from_millis(150));
+                        let Ok(step) = api.get(&format!("/api/dsh/turn?id={tid}")) else { continue; };
+                        if let Some(p) = step.get("progress").and_then(|x| x.as_array()) { let _ = tx.send(AiUpdate::Progress(p.clone())); }
+                        if step.get("state").and_then(|x| x.as_str()) == Some("done") {
+                            let r = step.get("result");
+                            let reply = r.and_then(|r| r.get("reply")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                            if reply.is_empty() {
+                                let m = r.and_then(|r| r.get("message")).and_then(|x| x.as_str()).unwrap_or("unknown");
+                                let _ = tx.send(AiUpdate::Error(format!("AI 失败：{m}")));
+                            } else { let _ = tx.send(AiUpdate::Done(reply)); }
+                            return;
                         }
-                        break;
                     }
-                }
-                if reply.is_empty() { self.message = "AI 超时".into(); self.ai_events.clear(); return; }
-                self.ai_history.push((text, reply));
+                    let _ = tx.send(AiUpdate::Error("AI 超时".into()));
+                });
             }
             Err(e) => self.message = format!("AI 请求失败：{e}"),
         }
     }
+
 }
 
 fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
@@ -408,7 +435,10 @@ fn main() -> io::Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(out))?;
     loop {
         draw(&mut terminal, &mut app);
-        if let Event::Key(k) = event::read()? {
+        app.poll_ai();
+        if !event::poll(Duration::from_millis(100))? { continue; }
+        match event::read()? {
+            Event::Key(k) => {
             if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') { break; }
             if app.mode == "devices" || app.mode == "system" || app.mode == "settings" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
                 if k.code == KeyCode::Esc { app.mode = "apps"; app.message.clear(); }
@@ -448,7 +478,8 @@ fn main() -> io::Result<()> {
                 KeyCode::Enter => app.open(app.selected),
                 _ => {}
             }
-        } else if let Event::Mouse(m) = event::read()? {
+            },
+            Event::Mouse(m) => {
             if let MouseEventKind::Down(MouseButton::Left) = m.kind {
                 let size = terminal.size().unwrap_or_default();
                 let cols = if size.width >= 72 { 3 } else { 2 } as usize;
@@ -464,6 +495,8 @@ fn main() -> io::Result<()> {
                     if idx < app.apps.len() { app.open(idx); }
                 }
             }
+            },
+            _ => {}
         }
     }
     disable_raw_mode()?;
