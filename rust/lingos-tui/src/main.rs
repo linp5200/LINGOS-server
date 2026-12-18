@@ -65,10 +65,10 @@ impl Api {
 
 struct App { api: Api, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value> }
 impl App {
     fn new(api: Api) -> Self { Self { api, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new() } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -92,7 +92,7 @@ impl App {
                         let role = m.get("role").and_then(|x| x.as_str()).unwrap_or("");
                         let text = m.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string();
                         if role == "user" { pending = text; }
-                        else if role == "assistant" { self.ai_history.push((std::mem::take(&mut pending), text)); }
+                        else if role == "assistant" { if let Some(ev) = m.get("events").and_then(|e| e.as_array()) { self.ai_events = ev.clone(); } self.ai_history.push((std::mem::take(&mut pending), text)); }
                     }
                 }
             }
@@ -110,10 +110,25 @@ impl App {
         let text = self.ai_input.trim().to_string();
         if text.is_empty() { return; }
         self.ai_input.clear();
-        match self.api.post("/api/chat", serde_json::json!({"text": text, "session_id": self.ai_session})) {
+        match self.api.post("/api/chat", serde_json::json!({"text": text, "session_id": self.ai_session, "async": true})) {
             Ok(v) => {
                 if let Some(sid) = v.get("session_id").and_then(|x| x.as_str()) { self.ai_session = sid.to_string(); }
-                let reply = v.get("reply").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let tid = v.get("turn_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                if tid.is_empty() { self.message = "AI 未返回 turn_id".into(); return; }
+                let mut reply = String::new();
+                for _ in 0..1200 {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    let Ok(step) = self.api.get(&format!("/api/dsh/turn?id={tid}")) else { continue; };
+                    if let Some(p) = step.get("progress").and_then(|x| x.as_array()) { self.ai_events = p.clone(); }
+                    if step.get("state").and_then(|x| x.as_str()) == Some("done") {
+                        if let Some(r) = step.get("result") {
+                            reply = r.get("reply").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                            if reply.is_empty() { self.message = format!("AI 失败：{}", r.get("message").and_then(|x| x.as_str()).unwrap_or("unknown")); return; }
+                        }
+                        break;
+                    }
+                }
+                if reply.is_empty() { self.message = "AI 超时".into(); self.ai_events.clear(); return; }
                 self.ai_history.push((text, reply));
             }
             Err(e) => self.message = format!("AI 请求失败：{e}"),
@@ -136,10 +151,24 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         if app.mode == "ai" {
             let w = chunks[1].width.saturating_sub(4) as usize;
             let mut lines: Vec<Line> = vec![Line::styled(format!("✧ {}", if app.ai_title.is_empty() { "AI 助手" } else { &app.ai_title }), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Line::raw("")];
-            for (q, a) in &app.ai_history {
+            let total = app.ai_history.len();
+            for (i, (q, a)) in app.ai_history.iter().enumerate() {
                 let user = format!("你：{}", q);
                 let pad = w.saturating_sub(user.chars().count());
                 lines.push(Line::styled(format!("{}{}", " ".repeat(pad), user), Style::default().fg(Color::Cyan)));
+                if i + 1 == total {
+                    for ev in &app.ai_events {
+                        let kind = ev.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+                        let text = if kind == "tool" || kind == "tool_result" {
+                            format!("{} {}", ev.get("tool").and_then(|x| x.as_str()).unwrap_or("工具"), ev.get("args").and_then(|x| x.as_str()).unwrap_or(""))
+                        } else {
+                            ev.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string()
+                        };
+                        if text.is_empty() || kind == "delta" { continue; }
+                        let label = match kind { "delta_reasoning" | "reasoning" => "[思考]", "why" => "[说明]", "tool" => "[工具]", "tool_result" => "[完成]", _ => "" };
+                        if !label.is_empty() { lines.push(Line::styled(format!("{} {}", label, text.chars().take(100).collect::<String>()), Style::default().fg(Color::DarkGray))); }
+                    }
+                }
                 lines.push(Line::styled(format!("AI：{}", a), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)));
                 lines.push(Line::raw(""));
             }
