@@ -122,6 +122,18 @@ impl App {
         }
         self.mode = "ai";
     }
+    fn new_session(&mut self) {
+        match self.api.post("/api/ai/sessions", serde_json::json!({"title": "Rust 新会话"})) {
+            Ok(v) => {
+                self.ai_session = v.get("session_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                self.ai_title = "Rust 新会话".into();
+                self.ai_history.clear();
+                self.ai_events.clear();
+                self.message = "已新建会话".into();
+            }
+            Err(e) => self.message = format!("新建会话失败：{e}"),
+        }
+    }
     fn open(&mut self, idx: usize) {
         if let Some(name) = self.apps.get(idx) {
             self.selected = idx;
@@ -286,6 +298,7 @@ fn main() -> io::Result<()> {
                 match k.code {
                     KeyCode::Esc => { app.mode = "apps"; app.message.clear(); }
                     KeyCode::Enter => app.send_ai(),
+                    KeyCode::Char('n') if k.modifiers.contains(KeyModifiers::CONTROL) => app.new_session(),
                     KeyCode::Backspace => { app.ai_input.pop(); }
                     KeyCode::Char(c) => app.ai_input.push(c),
                     _ => {}
