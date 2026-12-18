@@ -223,7 +223,7 @@ impl App {
     fn load_info(&mut self, path: &str, mode: &'static str) {
         self.info.clear();
         match self.api.get(path) {
-            Ok(v) => self.info.push(String::from("读取成功")),
+            Ok(_v) => self.info.push(String::from("读取成功")),
             Err(e) => self.info.push(format!("读取失败：{e}")),
         }
         if let Some(v) = self.api.get(path).ok() {
@@ -326,7 +326,10 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                     for ev in &app.ai_events {
                         let kind = ev.get("kind").and_then(|x| x.as_str()).unwrap_or("");
                         let text = if kind == "tool" || kind == "tool_result" {
-                            format!("{} {}", ev.get("tool").and_then(|x| x.as_str()).unwrap_or("工具"), ev.get("args").and_then(|x| x.as_str()).unwrap_or(""))
+                            let tool = ev.get("tool").and_then(|x| x.as_str()).unwrap_or("工具");
+                            let why = ev.get("why").and_then(|x| x.as_str()).unwrap_or("");
+                            let args = ev.get("args").and_then(|x| x.as_str()).unwrap_or("");
+                            if why.is_empty() { format!("{} {}", tool, args) } else { format!("{} 说明：{} 参数 {}", tool, why, args) }
                         } else {
                             ev.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string()
                         };
@@ -345,7 +348,10 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 for ev in &app.ai_events {
                     let kind = ev.get("kind").and_then(|x| x.as_str()).unwrap_or("");
                     let text = if kind == "tool" || kind == "tool_result" {
-                        format!("{} {}", ev.get("tool").and_then(|x| x.as_str()).unwrap_or("工具"), ev.get("args").and_then(|x| x.as_str()).unwrap_or(""))
+                        let tool = ev.get("tool").and_then(|x| x.as_str()).unwrap_or("工具");
+                        let why = ev.get("why").and_then(|x| x.as_str()).unwrap_or("");
+                        let args = ev.get("args").and_then(|x| x.as_str()).unwrap_or("");
+                        if why.is_empty() { format!("{} {}", tool, args) } else { format!("{} 说明：{} 参数 {}", tool, why, args) }
                     } else { ev.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string() };
                     if text.is_empty() || kind == "delta" { continue; }
                     let label = match kind { "delta_reasoning" | "reasoning" => "[思考]", "why" => "[说明]", "tool" => "[工具]", "tool_result" => "[完成]", _ => "" };
