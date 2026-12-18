@@ -225,6 +225,10 @@ impl App {
             else if name.contains("设备") { self.load_info("/api/devices", "devices"); }
             else if name.contains("系统") { self.load_info("/api/diagnostics", "system"); }
             else if name.contains("设置") { self.load_info("/api/settings", "settings"); }
+            else if name.contains("文件") { self.load_info("/api/fs/list?path=/", "files"); }
+            else if name.contains("场景") { self.load_info("/api/scenes", "scenes"); }
+            else if name.contains("安全") { self.load_info("/api/security", "security"); }
+            else if name.contains("概览") { self.load_info("/api/health", "overview"); }
             else { self.message = format!("原型：打开 {}（Rust 页面迁移中）", name); }
         }
     }
@@ -302,8 +306,8 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             f.render_widget(input, chunks[2]);
             return;
         }
-        if app.mode == "devices" || app.mode == "system" || app.mode == "settings" {
-            let title = match app.mode { "devices" => "设备（只读原型）", "system" => "系统诊断（只读原型）", _ => "设置（只读原型）" };
+        if app.mode == "devices" || app.mode == "system" || app.mode == "settings" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
+            let title = match app.mode { "devices" => "设备（只读原型）", "system" => "系统诊断（只读原型）", "settings" => "设置（只读原型）", "files" => "文件（只读原型）", "scenes" => "场景（只读原型）", "security" => "安全（只读原型）", _ => "概览（只读原型）" };
             let body = Paragraph::new(app.info.join("\n")).wrap(Wrap { trim: false })
                 .block(Block::default().borders(Borders::ALL).title(format!(" {} · Esc 返回 ", title)));
             f.render_widget(body, chunks[1]);
@@ -406,7 +410,7 @@ fn main() -> io::Result<()> {
         draw(&mut terminal, &mut app);
         if let Event::Key(k) = event::read()? {
             if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') { break; }
-            if app.mode == "devices" || app.mode == "system" || app.mode == "settings" {
+            if app.mode == "devices" || app.mode == "system" || app.mode == "settings" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
                 if k.code == KeyCode::Esc { app.mode = "apps"; app.message.clear(); }
                 continue;
             }
