@@ -678,7 +678,6 @@ class Tui:
                 "options": self._safe("/api/options"),
             }
         elif page == "files":
-            from urllib.parse import quote
             self.data = self._safe("/api/fs/list?path=" + quote(self.file_path, safe=""))
         elif page in EXTRA_ENDPOINTS:
             self.data = self._safe(EXTRA_ENDPOINTS[page])

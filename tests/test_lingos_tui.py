@@ -211,6 +211,16 @@ class TuiTest(unittest.TestCase):
         c.login("admin", "pass12345")
         self.assertEqual(c.post("/api/chat", {"text": "你好"})["reply"], "测试回复")
 
+    def test_no_function_local_quote_import_shadow(self):
+        """Opening AI after /api/ai/sessions must not hit UnboundLocalError.
+
+        A local `from urllib.parse import quote` in the files branch used to
+        make quote a function-local name and break the AI branch of _load().
+        """
+        src = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("from urllib.parse import quote, urlparse", src)
+        self.assertNotIn("            from urllib.parse import quote", src)
+
     def test_redact_secrets(self):
         value = {"user": "admin", "api_token": "secret", "nested": {"password": "x", "ok": 1}}
         clean = self.mod._redact(value)
