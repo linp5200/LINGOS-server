@@ -406,7 +406,10 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 lines.push(Line::styled(format!("{mark}{k} = {shown}"), if i == app.settings_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
             }
             if app.settings_editing {
-                lines.push(Line::styled(format!("编辑 {} = {}_", app.settings_items.get(app.settings_selected).map(|x| x.0.as_str()).unwrap_or(""), app.settings_edit_value), Style::default().fg(Color::Cyan)));
+                let key = app.settings_items.get(app.settings_selected).map(|x| x.0.as_str()).unwrap_or("");
+                let secret = key.contains("token") || key.contains("pass") || key.contains("secret") || key.contains("key");
+                let shown = if secret { "*".repeat(app.settings_edit_value.chars().count()) } else { app.settings_edit_value.clone() };
+                lines.push(Line::styled(format!("编辑 {} = {}_", key, shown), Style::default().fg(Color::Cyan)));
             }
             if lines.is_empty() { lines.push(Line::raw("没有可读取的设置项")); }
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 设置 · ↑↓ 选择 · e 编辑 · r 刷新 · Esc 返回 "));
@@ -551,8 +554,11 @@ fn main() -> io::Result<()> {
                     KeyCode::Down | KeyCode::Char('j') => app.settings_selected = (app.settings_selected + 1).min(app.settings_items.len().saturating_sub(1)),
                     KeyCode::Char('r') => app.load_info("/api/settings", "settings"),
                     KeyCode::Char('e') => {
-                        if let Some((_, v)) = app.settings_items.get(app.settings_selected) {
-                            app.settings_edit_value = v.clone(); app.settings_editing = true;
+                        if let Some((k, v)) = app.settings_items.get(app.settings_selected) {
+                            let secret = k.contains("token") || k.contains("pass") || k.contains("secret") || k.contains("key");
+                            app.settings_edit_value = if secret { String::new() } else { v.clone() };
+                            app.settings_editing = true;
+                            if secret { app.message = "敏感项：输入新值，原值不会显示".into(); }
                         }
                     }
                     _ => {}
