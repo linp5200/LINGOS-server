@@ -21,9 +21,20 @@ for f in root.glob('*.tar.gz'):
         'sha256': hashlib.sha256(f.read_bytes()).hexdigest(),
         'size': f.stat().st_size,
     }
+rust_tui = {}
+for f in root.glob('lingos-tui-*'):
+    name = f.name
+    arch = 'x86_64' if name.endswith('x86_64') else ('aarch64' if name.endswith('aarch64') else '')
+    if arch:
+        rust_tui[arch] = {
+            'name': name, 'url': f'{base}/{name}',
+            'sha256': hashlib.sha256(f.read_bytes()).hexdigest(),
+            'size': f.stat().st_size,
+        }
 manifest = {
     'version': version,
     'assets': assets,
+    'rust_tui': rust_tui,
     'dsh': {
         'default': compat.get('default'),
         'experimental': compat.get('experimental', []),
