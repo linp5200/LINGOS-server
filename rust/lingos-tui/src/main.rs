@@ -108,10 +108,10 @@ enum AiUpdate { Progress(Vec<serde_json::Value>), Done(String), Error(String) }
 
 struct App { api: Api, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize }
 impl App {
     fn new(api: Api) -> Self { Self { api, ai_busy: false, ai_rx: None, ai_pending_text: String::new(), apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new() } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0 } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -128,6 +128,9 @@ impl App {
         let mut sid = String::new();
         if let Ok(v) = self.api.get("/api/ai/sessions") {
             if let Some(arr) = v.get("sessions").and_then(|x| x.as_array()) {
+                self.ai_sessions = arr.iter().map(|s| (
+                    s.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    s.get("title").and_then(|x| x.as_str()).unwrap_or("未命名").to_string())).collect();
                 if self.ai_index >= arr.len() { self.ai_index = 0; }
                 if let Some(s) = arr.get(self.ai_index) {
                     sid = s.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -323,6 +326,18 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             Span::raw(format!("  {}  ", app.api.base)),
         ])).block(Block::default().borders(Borders::ALL));
         f.render_widget(header, chunks[0]);
+        if app.mode == "sessions" {
+            let mut lines: Vec<Line> = Vec::new();
+            for (i, (_, title)) in app.ai_sessions.iter().enumerate() {
+                let mark = if i == app.sessions_selected { "▍" } else { " " };
+                lines.push(Line::styled(format!("{mark}{title}"), if i == app.sessions_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
+            }
+            if lines.is_empty() { lines.push(Line::raw("没有会话")); }
+            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" AI 会话列表 · ↑↓ 选择 · Enter 打开 · Esc 返回 "));
+            f.render_widget(body, chunks[1]);
+            f.render_widget(Paragraph::new("Ctrl-L 打开此列表").block(Block::default().borders(Borders::ALL)), chunks[2]);
+            return;
+        }
         if app.mode == "ai" {
             let w = chunks[1].width.saturating_sub(4) as usize;
             let mut lines: Vec<Line> = vec![Line::styled(format!("✧ {}", if app.ai_title.is_empty() { "AI 助手" } else { &app.ai_title }), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
@@ -565,6 +580,16 @@ fn main() -> io::Result<()> {
                 }
                 continue;
             }
+            if app.mode == "sessions" {
+                match k.code {
+                    KeyCode::Esc => { app.mode = "ai"; }
+                    KeyCode::Up | KeyCode::Char('k') => app.sessions_selected = app.sessions_selected.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') => app.sessions_selected = (app.sessions_selected + 1).min(app.ai_sessions.len().saturating_sub(1)),
+                    KeyCode::Enter => { app.ai_index = app.sessions_selected; app.mode = "ai"; app.load_ai(); }
+                    _ => {}
+                }
+                continue;
+            }
             if app.mode == "ai" {
                 if app.renaming {
                     match k.code {
@@ -591,6 +616,7 @@ fn main() -> io::Result<()> {
                     KeyCode::Char('t') if k.modifiers.contains(KeyModifiers::CONTROL) => app.cycle_thinking(),
                     KeyCode::Char('d') if k.modifiers.contains(KeyModifiers::CONTROL) => app.delete_session(),
                     KeyCode::Char('r') if k.modifiers.contains(KeyModifiers::CONTROL) => { app.rename_value = app.ai_title.clone(); app.renaming = true; }
+                    KeyCode::Char('l') if k.modifiers.contains(KeyModifiers::CONTROL) => { app.sessions_selected = app.ai_index; app.mode = "sessions"; }
                     KeyCode::Backspace => { app.ai_input.pop(); }
                     KeyCode::Char(c) => app.ai_input.push(c),
                     _ => {}
