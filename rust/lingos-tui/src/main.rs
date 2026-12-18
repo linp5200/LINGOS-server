@@ -433,8 +433,8 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             f.render_widget(Paragraph::new("修改将重启 DSH runtime；工作区必须是绝对路径").block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
-        if (app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" || app.mode == "dsh") && false {
-            let title = match app.mode { "devices" => "设备（只读原型）", "system" => "系统诊断（只读原型）", "files" => "文件（只读原型）", "scenes" => "场景（只读原型）", "security" => "安全（只读原型）", "dsh" => "工作区/权限（只读）", _ => "概览（只读原型）" };
+        if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
+            let title = match app.mode { "devices" => "设备（只读原型）", "system" => "系统诊断（只读原型）", "files" => "文件（只读原型）", "scenes" => "场景（只读原型）", "security" => "安全（只读原型）", _ => "概览（只读原型）" };
             let body = Paragraph::new(app.info.join("\n")).wrap(Wrap { trim: false })
                 .block(Block::default().borders(Borders::ALL).title(format!(" {} · Esc 返回 ", title)));
             f.render_widget(body, chunks[1]);
