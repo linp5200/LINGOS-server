@@ -29,6 +29,29 @@ impl Api {
             .unwrap_or_default();
         Self { base: base.trim_end_matches('/').into(), cookie }
     }
+    fn login(&mut self, username: &str, password: &str) -> Result<(), String> {
+        match ureq::post(&format!("{}/api/login", self.base))
+            .send_json(serde_json::json!({"username": username, "password": password})) {
+            Ok(r) => {
+                let raw = r.header("set-cookie").unwrap_or("").to_string();
+                if let Some(c) = raw.split(';').next() {
+                    if c.starts_with("lingos_session=") {
+                        self.cookie = c.to_string();
+                        let path = std::path::Path::new(SESSION_FILE);
+                        if let Some(dir) = path.parent() { let _ = fs::create_dir_all(dir); }
+                        let _ = fs::write(path, serde_json::json!({"username": username, "cookie": self.cookie}).to_string());
+                        #[cfg(unix)] {
+                            use std::os::unix::fs::PermissionsExt;
+                            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+                        }
+                        return Ok(());
+                    }
+                }
+                Err("登录成功但没有返回 lingos_session".into())
+            }
+            Err(e) => Err(e.to_string()),
+        }
+    }
     fn get(&self, path: &str) -> Result<serde_json::Value, String> {
         let mut req = ureq::get(&format!("{}{}", self.base, path));
         if !self.cookie.is_empty() { req = req.set("Cookie", &self.cookie); }
@@ -209,6 +232,23 @@ fn main() -> io::Result<()> {
     let base = std::env::args().nth(1).unwrap_or_else(|| "http://127.0.0.1:8083".into());
     let mut app = App::new(Api::new(base));
     app.refresh();
+    if !app.api.authed() {
+        use std::io::{BufRead, Write};
+        print!("用户名 [admin]: "); let _ = io::stdout().flush();
+        let mut user = String::new(); let _ = io::stdin().lock().read_line(&mut user);
+        let user = if user.trim().is_empty() { "admin".to_string() } else { user.trim().to_string() };
+        // Hide the password with the terminal's echo control on Unix.
+        #[cfg(unix)] { let _ = std::process::Command::new("stty").arg("-echo").status(); }
+        print!("密码: "); let _ = io::stdout().flush();
+        let mut pw = String::new(); let _ = io::stdin().lock().read_line(&mut pw);
+        #[cfg(unix)] { let _ = std::process::Command::new("stty").arg("echo").status(); }
+        println!();
+        if let Err(e) = app.api.login(&user, pw.trim()) {
+            eprintln!("登录失败：{e}");
+            return Ok(());
+        }
+        app.refresh();
+    }
     enable_raw_mode()?;
     let mut out = io::stdout();
     execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
