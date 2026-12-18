@@ -88,10 +88,10 @@ impl Api {
 
 struct App { api: Api, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize }
 impl App {
     fn new(api: Api) -> Self { Self { api, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0 } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, mcp_pending: Vec::new(), mcp_selected: 0 } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -143,10 +143,30 @@ impl App {
         self.load_ai();
         self.message = format!("切换到会话：{}", self.ai_title);
     }
+    fn load_mcp(&mut self) {
+        self.mcp_pending.clear(); self.mcp_selected = 0;
+        if let Ok(v) = self.api.get("/api/mcp/pending") {
+            if let Some(a) = v.get("pending").and_then(|x| x.as_array()) { self.mcp_pending = a.clone(); }
+        }
+        self.mode = "mcp";
+    }
+    fn mcp_decide(&mut self, approve: bool) {
+        let Some(m) = self.mcp_pending.get(self.mcp_selected) else { return; };
+        if approve && m.get("action").and_then(|x| x.as_str()) == Some("camera_delete") {
+            self.message = "camera_delete 需要 root key；Rust 原型暂未支持输入".into(); return;
+        }
+        let id = m.get("pending_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let path = if approve { "/api/mcp/approve" } else { "/api/mcp/reject" };
+        match self.api.post(path, serde_json::json!({"pending_id": id})) {
+            Ok(_) => { self.load_mcp(); self.message = if approve { "MCP 已批准".into() } else { "MCP 已拒绝".into() }; }
+            Err(e) => self.message = format!("MCP 操作失败：{e}"),
+        }
+    }
     fn open(&mut self, idx: usize) {
         if let Some(name) = self.apps.get(idx) {
             self.selected = idx;
             if name.contains("AI") { self.load_ai(); }
+            else if name.contains("MCP") { self.load_mcp(); }
             else { self.message = format!("原型：打开 {}（Rust 页面迁移中）", name); }
         }
     }
@@ -221,6 +241,22 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let input = Paragraph::new(format!("› {}", app.ai_input)).wrap(Wrap { trim: false })
                 .block(Block::default().borders(Borders::ALL).title(" 输入 · Enter 发送 · Esc 返回 "));
             f.render_widget(input, chunks[2]);
+            return;
+        }
+        if app.mode == "mcp" {
+            let mut lines: Vec<Line> = Vec::new();
+            for (i, m) in app.mcp_pending.iter().enumerate() {
+                let title = m.get("title").and_then(|x| x.as_str()).or(m.get("action").and_then(|x| x.as_str())).unwrap_or("请求");
+                let id = m.get("pending_id").and_then(|x| x.as_str()).unwrap_or("");
+                let mark = if i == app.mcp_selected { "▍" } else { " " };
+                lines.push(Line::styled(format!("{mark} {title}  {id}"), if i == app.mcp_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
+                if let Some(p) = m.get("payload") { lines.push(Line::styled(format!("   {p}"), Style::default().fg(Color::DarkGray))); }
+            }
+            if lines.is_empty() { lines.push(Line::raw("没有待处理请求")); }
+            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" MCP 待审批 · a 批准 · x 拒绝 · Esc 返回 "));
+            f.render_widget(body, chunks[1]);
+            let footer = Paragraph::new("a 批准（camera_delete 需 root key） · x 拒绝 · ↑↓ 选择 · Esc 返回").block(Block::default().borders(Borders::ALL));
+            f.render_widget(footer, chunks[2]);
             return;
         }
         let cell = ((chunks[1].width.saturating_sub(2)) / app.cols as u16).max(8) as usize;
@@ -303,6 +339,17 @@ fn main() -> io::Result<()> {
         draw(&mut terminal, &mut app);
         if let Event::Key(k) = event::read()? {
             if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') { break; }
+            if app.mode == "mcp" {
+                match k.code {
+                    KeyCode::Esc => { app.mode = "apps"; app.message.clear(); }
+                    KeyCode::Up | KeyCode::Char('k') => app.mcp_selected = app.mcp_selected.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') => app.mcp_selected = (app.mcp_selected + 1).min(app.mcp_pending.len().saturating_sub(1)),
+                    KeyCode::Char('a') => app.mcp_decide(true),
+                    KeyCode::Char('x') => app.mcp_decide(false),
+                    _ => {}
+                }
+                continue;
+            }
             if app.mode == "ai" {
                 match k.code {
                     KeyCode::Esc => { app.mode = "apps"; app.message.clear(); }
