@@ -69,6 +69,15 @@ impl Api {
             Err(e) => Err(e.to_string()),
         }
     }
+    fn post_root(&self, path: &str, body: serde_json::Value, root_key: &str) -> Result<serde_json::Value, String> {
+        let mut req = ureq::post(&format!("{}{}", self.base, path));
+        if !self.cookie.is_empty() { req = req.set("Cookie", &self.cookie); }
+        if !root_key.is_empty() { req = req.set("X-Lingos-Root-Key", root_key); }
+        match req.send_json(body) {
+            Ok(r) => r.into_json::<serde_json::Value>().map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
     fn delete(&self, path: &str) -> Result<serde_json::Value, String> {
         let mut req = ureq::delete(&format!("{}{}", self.base, path));
         if !self.cookie.is_empty() { req = req.set("Cookie", &self.cookie); }
@@ -99,10 +108,10 @@ enum AiUpdate { Progress(Vec<serde_json::Value>), Done(String), Error(String) }
 
 struct App { api: Api, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool }
 impl App {
     fn new(api: Api) -> Self { Self { api, ai_busy: false, ai_rx: None, ai_pending_text: String::new(), apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -198,13 +207,16 @@ impl App {
     }
     fn mcp_decide(&mut self, approve: bool) {
         let Some(m) = self.mcp_pending.get(self.mcp_selected) else { return; };
-        if approve && m.get("action").and_then(|x| x.as_str()) == Some("camera_delete") {
-            self.message = "camera_delete 需要 root key；Rust 原型暂未支持输入".into(); return;
+        let is_camera_delete = m.get("action").and_then(|x| x.as_str()) == Some("camera_delete");
+        if approve && is_camera_delete && self.mcp_root_key.is_empty() {
+            self.mcp_editing = true;
+            self.message = "请输入 root key 后按 Enter（仅本次内存使用）".into();
+            return;
         }
         let id = m.get("pending_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
         let path = if approve { "/api/mcp/approve" } else { "/api/mcp/reject" };
-        match self.api.post(path, serde_json::json!({"pending_id": id})) {
-            Ok(_) => { self.load_mcp(); self.message = if approve { "MCP 已批准".into() } else { "MCP 已拒绝".into() }; }
+        match self.api.post_root(path, serde_json::json!({"pending_id": id}), &self.mcp_root_key) {
+            Ok(_) => { self.mcp_root_key.clear(); self.mcp_editing = false; self.load_mcp(); self.message = if approve { "MCP 已批准".into() } else { "MCP 已拒绝".into() }; }
             Err(e) => self.message = format!("MCP 操作失败：{e}"),
         }
     }
@@ -366,7 +378,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 if let Some(p) = m.get("payload") { lines.push(Line::styled(format!("   {p}"), Style::default().fg(Color::DarkGray))); }
             }
             if lines.is_empty() { lines.push(Line::raw("没有待处理请求")); }
-            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" MCP 待审批 · a 批准 · x 拒绝 · Esc 返回 "));
+            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" MCP 待审批 · a 批准 · x 拒绝 · k 输入 root key · Esc 返回 "));
             f.render_widget(body, chunks[1]);
             let footer = Paragraph::new("a 批准（camera_delete 需 root key） · x 拒绝 · ↑↓ 选择 · Esc 返回").block(Block::default().borders(Borders::ALL));
             f.render_widget(footer, chunks[2]);
@@ -460,12 +472,23 @@ fn main() -> io::Result<()> {
                 continue;
             }
             if app.mode == "mcp" {
+                if app.mcp_editing {
+                    match k.code {
+                        KeyCode::Enter => { app.mcp_editing = false; app.message = "root key 已输入；按 a 批准".into(); }
+                        KeyCode::Esc => { app.mcp_editing = false; app.mcp_root_key.clear(); app.message.clear(); }
+                        KeyCode::Backspace => { app.mcp_root_key.pop(); }
+                        KeyCode::Char(c) => app.mcp_root_key.push(c),
+                        _ => {}
+                    }
+                    continue;
+                }
                 match k.code {
                     KeyCode::Esc => { app.mode = "apps"; app.message.clear(); }
                     KeyCode::Up | KeyCode::Char('k') => app.mcp_selected = app.mcp_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') => app.mcp_selected = (app.mcp_selected + 1).min(app.mcp_pending.len().saturating_sub(1)),
                     KeyCode::Char('a') => app.mcp_decide(true),
                     KeyCode::Char('x') => app.mcp_decide(false),
+                    KeyCode::Char('k') => { app.mcp_editing = true; app.message = "输入 root key 后按 Enter".into(); }
                     _ => {}
                 }
                 continue;
