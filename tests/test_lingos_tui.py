@@ -286,9 +286,10 @@ class TuiTest(unittest.TestCase):
             self.skipTest("no pty")
         env = os.environ.copy()
         env.update({"TERM": "xterm-256color", "LANG": "C.UTF-8", "LINGOS_TUI_OOBE": "0"})
+        root = tempfile.mkdtemp(prefix="lingos-tui-test-")
         master, slave = pty.openpty()
         proc = subprocess.Popen(
-            [sys.executable, str(SCRIPT), "--url", f"http://127.0.0.1:{self.port}", "--no-start"],
+            [sys.executable, str(SCRIPT), "--url", f"http://127.0.0.1:{self.port}", "--no-start", "--root", root],
             stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
         os.close(slave)
         try:
