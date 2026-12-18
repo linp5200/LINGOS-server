@@ -110,10 +110,10 @@ enum AiUpdate { Progress(Vec<serde_json::Value>), Done(String), Error(String) }
 
 struct App { api: Api, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, session_filter: String, session_searching: bool }
 impl App {
     fn new(api: Api) -> Self { Self { api, ai_busy: false, ai_rx: None, ai_pending_text: String::new(), apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0 } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, session_filter: String::new(), session_searching: false } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -330,10 +330,13 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         f.render_widget(header, chunks[0]);
         if app.mode == "sessions" {
             let mut lines: Vec<Line> = Vec::new();
-            for (i, (_, title)) in app.ai_sessions.iter().enumerate() {
+            let filter = app.session_filter.to_lowercase();
+            let shown: Vec<&(String, String)> = app.ai_sessions.iter().filter(|(_, t)| filter.is_empty() || t.to_lowercase().contains(&filter)).collect();
+            for (i, (_, title)) in shown.iter().enumerate() {
                 let mark = if i == app.sessions_selected { "▍" } else { " " };
                 lines.push(Line::styled(format!("{mark}{title}"), if i == app.sessions_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
             }
+            if app.session_searching { lines.push(Line::styled(format!("搜索：{}_  Enter 完成 / Esc 清空", app.session_filter), Style::default().fg(Color::Cyan))); }
             if lines.is_empty() { lines.push(Line::raw("没有会话")); }
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" AI 会话列表 · ↑↓ 选择 · Enter 打开 · Esc 返回 "));
             f.render_widget(body, chunks[1]);
@@ -600,11 +603,26 @@ fn main() -> io::Result<()> {
                 continue;
             }
             if app.mode == "sessions" {
+                if app.session_searching {
+                    match k.code {
+                        KeyCode::Enter => { app.session_searching = false; }
+                        KeyCode::Esc => { app.session_searching = false; app.session_filter.clear(); }
+                        KeyCode::Backspace => { app.session_filter.pop(); }
+                        KeyCode::Char(c) => app.session_filter.push(c),
+                        _ => {}
+                    }
+                    continue;
+                }
                 match k.code {
                     KeyCode::Esc => { app.mode = "ai"; }
+                    KeyCode::Char('s') => { app.session_searching = true; }
                     KeyCode::Up | KeyCode::Char('k') => app.sessions_selected = app.sessions_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') => app.sessions_selected = (app.sessions_selected + 1).min(app.ai_sessions.len().saturating_sub(1)),
-                    KeyCode::Enter => { app.ai_index = app.sessions_selected; app.mode = "ai"; app.load_ai(); }
+                    KeyCode::Enter => {
+                        let f = app.session_filter.to_lowercase();
+                        let shown: Vec<usize> = app.ai_sessions.iter().enumerate().filter(|(_, (_, t))| f.is_empty() || t.to_lowercase().contains(&f)).map(|(i, _)| i).collect();
+                        if let Some(&idx) = shown.get(app.sessions_selected) { app.ai_index = idx; app.mode = "ai"; app.load_ai(); }
+                    }
                     _ => {}
                 }
                 continue;
