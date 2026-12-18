@@ -108,10 +108,10 @@ enum AiUpdate { Progress(Vec<serde_json::Value>), Done(String), Error(String) }
 
 struct App { api: Api, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_editing: bool, settings_edit_value: String }
 impl App {
     fn new(api: Api) -> Self { Self { api, ai_busy: false, ai_rx: None, ai_pending_text: String::new(), apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_editing: false, settings_edit_value: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -227,8 +227,18 @@ impl App {
             Err(e) => self.info.push(format!("读取失败：{e}")),
         }
         if let Some(v) = self.api.get(path).ok() {
-            let pretty = serde_json::to_string_pretty(&v).unwrap_or_default();
-            self.info = pretty.lines().take(200).map(str::to_string).collect();
+            if mode == "settings" {
+                self.settings_items.clear(); self.settings_selected = 0;
+                if let Some(obj) = v.get("settings").and_then(|x| x.as_object()) {
+                    for (k, val) in obj {
+                        let value = val.as_str().map(str::to_string).unwrap_or_else(|| val.to_string());
+                        self.settings_items.push((k.clone(), value));
+                    }
+                }
+            } else {
+                let pretty = serde_json::to_string_pretty(&v).unwrap_or_default();
+                self.info = pretty.lines().take(200).map(str::to_string).collect();
+            }
         }
         self.mode = mode;
     }
@@ -370,7 +380,23 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             f.render_widget(input, chunks[2]);
             return;
         }
-        if app.mode == "devices" || app.mode == "system" || app.mode == "settings" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
+        if app.mode == "settings" {
+            let mut lines: Vec<Line> = Vec::new();
+            for (i, (k, v)) in app.settings_items.iter().enumerate() {
+                let mark = if i == app.settings_selected { "▍" } else { " " };
+                let shown = if k.contains("token") || k.contains("pass") || k.contains("secret") || k.contains("key") { "***".to_string() } else { v.chars().take(80).collect() };
+                lines.push(Line::styled(format!("{mark}{k} = {shown}"), if i == app.settings_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
+            }
+            if app.settings_editing {
+                lines.push(Line::styled(format!("编辑 {} = {}_", app.settings_items.get(app.settings_selected).map(|x| x.0.as_str()).unwrap_or(""), app.settings_edit_value), Style::default().fg(Color::Cyan)));
+            }
+            if lines.is_empty() { lines.push(Line::raw("没有可读取的设置项")); }
+            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 设置 · ↑↓ 选择 · e 编辑 · r 刷新 · Esc 返回 "));
+            f.render_widget(body, chunks[1]);
+            f.render_widget(Paragraph::new("敏感值显示为 ***；编辑后 POST /api/settings").block(Block::default().borders(Borders::ALL)), chunks[2]);
+            return;
+        }
+        if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
             let title = match app.mode { "devices" => "设备（只读原型）", "system" => "系统诊断（只读原型）", "settings" => "设置（只读原型）", "files" => "文件（只读原型）", "scenes" => "场景（只读原型）", "security" => "安全（只读原型）", _ => "概览（只读原型）" };
             let body = Paragraph::new(app.info.join("\n")).wrap(Wrap { trim: false })
                 .block(Block::default().borders(Borders::ALL).title(format!(" {} · Esc 返回 ", title)));
@@ -477,7 +503,40 @@ fn main() -> io::Result<()> {
         match event::read()? {
             Event::Key(k) => {
             if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') { break; }
-            if app.mode == "devices" || app.mode == "system" || app.mode == "settings" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
+            if app.mode == "settings" {
+                if app.settings_editing {
+                    match k.code {
+                        KeyCode::Esc => { app.settings_editing = false; app.settings_edit_value.clear(); }
+                        KeyCode::Enter => {
+                            let key = app.settings_items.get(app.settings_selected).map(|x| x.0.clone()).unwrap_or_default();
+                            let value = app.settings_edit_value.clone();
+                            let body = serde_json::json!({ key: value });
+                            match app.api.post("/api/settings", body) {
+                                Ok(_) => { app.settings_editing = false; app.load_info("/api/settings", "settings"); app.message = "设置已保存".into(); }
+                                Err(e) => { app.message = format!("保存失败：{e}"); }
+                            }
+                        }
+                        KeyCode::Backspace => { app.settings_edit_value.pop(); }
+                        KeyCode::Char(c) => app.settings_edit_value.push(c),
+                        _ => {}
+                    }
+                    continue;
+                }
+                match k.code {
+                    KeyCode::Esc => { app.mode = "apps"; app.message.clear(); }
+                    KeyCode::Up | KeyCode::Char('k') => app.settings_selected = app.settings_selected.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') => app.settings_selected = (app.settings_selected + 1).min(app.settings_items.len().saturating_sub(1)),
+                    KeyCode::Char('r') => app.load_info("/api/settings", "settings"),
+                    KeyCode::Char('e') => {
+                        if let Some((_, v)) = app.settings_items.get(app.settings_selected) {
+                            app.settings_edit_value = v.clone(); app.settings_editing = true;
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
                 if k.code == KeyCode::Esc { app.mode = "apps"; app.message.clear(); }
                 continue;
             }
