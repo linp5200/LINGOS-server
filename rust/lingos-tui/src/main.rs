@@ -249,6 +249,31 @@ fn main() -> io::Result<()> {
         }
         app.refresh();
     }
+    // Windows-style first-run OOBE, using the same shared marker/API as Web/TUI.
+    if let Ok(status) = app.api.get("/api/oobe/status") {
+        if status.get("done").and_then(|x| x.as_bool()) == Some(false) {
+            use std::io::{BufRead, Write};
+            fn ask(label: &str, default: &str) -> String {
+                print!("{label} [{default}]: "); let _ = io::stdout().flush();
+                let mut s = String::new(); let _ = io::stdin().lock().read_line(&mut s);
+                let v = s.trim(); if v.is_empty() { default.to_string() } else { v.to_string() }
+            }
+            let settings = status.get("settings");
+            let sec = status.get("security");
+            println!("\n=== LINGOS 首次配置（Rust TUI）===");
+            let language = ask("语言 zh/en", settings.and_then(|s| s.get("language")).and_then(|x| x.as_str()).unwrap_or("zh"));
+            let display = ask("设备/家庭名称", settings.and_then(|s| s.get("display_name")).and_then(|x| x.as_str()).unwrap_or("LINGOS"));
+            let level = ask("安全等级 L0-L4", sec.and_then(|s| s.get("level")).and_then(|x| x.as_str()).unwrap_or("L1"));
+            let city = ask("天气城市", settings.and_then(|s| s.get("weather_city")).and_then(|x| x.as_str()).unwrap_or("Shanghai"));
+            match app.api.post("/api/oobe/complete", serde_json::json!({
+                "language": language, "display_name": display,
+                "security_level": level, "weather_city": city
+            })) {
+                Ok(_) => println!("首次配置完成。"),
+                Err(e) => { eprintln!("首次配置失败：{e}"); return Ok(()); }
+            }
+        }
+    }
     enable_raw_mode()?;
     let mut out = io::stdout();
     execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
