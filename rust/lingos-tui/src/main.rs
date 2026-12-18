@@ -422,8 +422,8 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             f.render_widget(Paragraph::new("敏感值显示为 ***；编辑后 POST /api/settings").block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
-        if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
-            let title = match app.mode { "devices" => "设备（只读原型）", "system" => "系统诊断（只读原型）", "settings" => "设置（只读原型）", "files" => "文件（只读原型）", "scenes" => "场景（只读原型）", "security" => "安全（只读原型）", _ => "概览（只读原型）" };
+        if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" || app.mode == "dsh" {
+            let title = match app.mode { "devices" => "设备（只读原型）", "system" => "系统诊断（只读原型）", "files" => "文件（只读原型）", "scenes" => "场景（只读原型）", "security" => "安全（只读原型）", "dsh" => "工作区/权限（只读）", _ => "概览（只读原型）" };
             let body = Paragraph::new(app.info.join("\n")).wrap(Wrap { trim: false })
                 .block(Block::default().borders(Borders::ALL).title(format!(" {} · Esc 返回 ", title)));
             f.render_widget(body, chunks[1]);
@@ -576,7 +576,7 @@ fn main() -> io::Result<()> {
                 }
                 continue;
             }
-            if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
+            if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" || app.mode == "dsh" {
                 if k.code == KeyCode::Esc { app.mode = "apps"; app.message.clear(); }
                 continue;
             }
@@ -666,6 +666,7 @@ fn main() -> io::Result<()> {
                 KeyCode::Down | KeyCode::Char('j') => app.selected = (app.selected + 1).min(app.apps.len().saturating_sub(1)),
                 KeyCode::Up | KeyCode::Char('k') => app.selected = app.selected.saturating_sub(1),
                 KeyCode::Enter => app.open(app.selected),
+                KeyCode::Char('w') => app.load_info("/api/dsh/health", "dsh"),
                 _ => {}
             }
             },
@@ -678,7 +679,9 @@ fn main() -> io::Result<()> {
                 let cell = ((size.width.saturating_sub(2)) / cols as u16).max(8) as usize;
                 let row = m.row as usize;
                 let col = m.column as usize;
-                if row >= body_y && col >= body_x {
+                if row <= 2 && col <= 12 {
+                    app.load_info("/api/dsh/health", "dsh");
+                } else if row >= body_y && col >= body_x {
                     let grid_row = (row - body_y) / 2;
                     let grid_col = (col - body_x) / cell;
                     let idx = grid_row * cols + grid_col;
