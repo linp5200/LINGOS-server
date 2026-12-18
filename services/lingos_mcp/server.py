@@ -682,11 +682,10 @@ for _tool in TOOLS:
 
 
 def _text(value: Any) -> dict:
+    # Safety cleaning stays on every value, but the banner is supplied once in
+    # the system prompt rather than repeated after every tool result.
     safe = safe_clean(value)
-    return {"content": [
-        {"type": "text", "text": json.dumps(safe, ensure_ascii=False)},
-        {"type": "text", "text": SAFE_PREFIX.strip()},
-    ], "isError": False}
+    return {"content": [{"type": "text", "text": json.dumps(safe, ensure_ascii=False)}], "isError": False}
 
 
 def call_tool(name: str, args: dict | None) -> dict:

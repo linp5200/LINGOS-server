@@ -388,3 +388,10 @@ validate-syntax.sh：通过
 - 已部署 server.py/app.html/oobe.html/lingos_tui.py；备份 `/root/LINGOS-backups/web-oobe-20261218-113214/`。
 - 测试：Web 48 项、TUI 22 项通过；`/oobe` 200，未登录 `/api/oobe/status` 401。
 - 尚未完成：提交/推送仓库、CI 构建、新安装器自动安装与全新安装验证。
+
+## 全新安装验证（v0.22.41，2026-12-18）
+
+- 发布 v0.22.41（commit 301778c）：安装器在目标 state/dsh/npm 写入 private package.json 并使用 npm --prefix，修复 npm 向上找 /root/package.json 导致 DSH 装到 /root/node_modules 的问题。
+- 用 v0.22.41 安装器全新安装到 /root/lingos-fresh-0.22.41：allbin SHA、Node、npm（550 packages/5m）、Python SDK、allbin、voice_service、OOBE 页面全部完成；DSH --version=0.2.1-alpha.1；SDK JS 存在且已打 assistant-stream 补丁。
+- 手动以 8084 启动全新实例（legacy 引擎测试配置）：/api/health ok=true、setup=true、version=0.22.41；/oobe=200。
+- 说明：全新实例未做登录后的完整 OOBE 填写与 AI/MCP 端到端；DSH 未在该实例启动验证。安装与页面验证已通过。

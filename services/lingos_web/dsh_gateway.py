@@ -518,7 +518,7 @@ def _progress_event(notification, calls: dict):
         text = _assistant_text(event)
         reasoning = _assistant_reasoning(event)
         if _assistant_has_tool_call(event):
-            why = (text or reasoning).strip()[:300]
+            why = (text or reasoning).strip()[:20]
             if why:
                 calls["_why"] = why
                 return {"kind": "why", "text": why}
