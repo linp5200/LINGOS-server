@@ -37,6 +37,14 @@ impl Api {
             Err(e) => Err(e.to_string()),
         }
     }
+    fn post(&self, path: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
+        let mut req = ureq::post(&format!("{}{}", self.base, path));
+        if !self.cookie.is_empty() { req = req.set("Cookie", &self.cookie); }
+        match req.send_json(body) {
+            Ok(r) => r.into_json::<serde_json::Value>().map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
     fn authed(&self) -> bool { self.get("/api/me").is_ok() }
     fn apps(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -55,18 +63,60 @@ impl Api {
     }
 }
 
-struct App { api: Api, apps: Vec<String>, selected: usize, message: String, cols: usize }
+struct App { api: Api, apps: Vec<String>, selected: usize, message: String, cols: usize,
+    mode: &'static str, ai_title: String, ai_session: String,
+    ai_history: Vec<(String, String)>, ai_input: String }
 impl App {
-    fn new(api: Api) -> Self { Self { api, apps: Vec::new(), selected: 0, message: String::new(), cols: 3 } }
+    fn new(api: Api) -> Self { Self { api, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
         self.message = format!("{} · {}", self.api.health(), auth);
     }
+    fn load_ai(&mut self) {
+        self.ai_history.clear();
+        let mut sid = String::new();
+        if let Ok(v) = self.api.get("/api/ai/sessions") {
+            if let Some(s) = v.get("sessions").and_then(|x| x.as_array()).and_then(|a| a.first()) {
+                sid = s.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                self.ai_title = s.get("title").and_then(|x| x.as_str()).unwrap_or("AI 助手").to_string();
+            }
+        }
+        self.ai_session = sid.clone();
+        if !sid.is_empty() {
+            if let Ok(v) = self.api.get(&format!("/api/ai/sessions/{sid}")) {
+                if let Some(msgs) = v.get("session").and_then(|s| s.get("messages")).and_then(|m| m.as_array()) {
+                    let mut pending = String::new();
+                    for m in msgs {
+                        let role = m.get("role").and_then(|x| x.as_str()).unwrap_or("");
+                        let text = m.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        if role == "user" { pending = text; }
+                        else if role == "assistant" { self.ai_history.push((std::mem::take(&mut pending), text)); }
+                    }
+                }
+            }
+        }
+        self.mode = "ai";
+    }
     fn open(&mut self, idx: usize) {
         if let Some(name) = self.apps.get(idx) {
             self.selected = idx;
-            self.message = format!("原型：打开 {}（Rust 页面迁移中）", name);
+            if name.contains("AI") { self.load_ai(); }
+            else { self.message = format!("原型：打开 {}（Rust 页面迁移中）", name); }
+        }
+    }
+    fn send_ai(&mut self) {
+        let text = self.ai_input.trim().to_string();
+        if text.is_empty() { return; }
+        self.ai_input.clear();
+        match self.api.post("/api/chat", serde_json::json!({"text": text, "session_id": self.ai_session})) {
+            Ok(v) => {
+                if let Some(sid) = v.get("session_id").and_then(|x| x.as_str()) { self.ai_session = sid.to_string(); }
+                let reply = v.get("reply").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                self.ai_history.push((text, reply));
+            }
+            Err(e) => self.message = format!("AI 请求失败：{e}"),
         }
     }
 }
@@ -83,6 +133,23 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             Span::raw(format!("  {}  ", app.api.base)),
         ])).block(Block::default().borders(Borders::ALL));
         f.render_widget(header, chunks[0]);
+        if app.mode == "ai" {
+            let w = chunks[1].width.saturating_sub(4) as usize;
+            let mut lines: Vec<Line> = vec![Line::styled(format!("✧ {}", if app.ai_title.is_empty() { "AI 助手" } else { &app.ai_title }), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Line::raw("")];
+            for (q, a) in &app.ai_history {
+                let user = format!("你：{}", q);
+                let pad = w.saturating_sub(user.chars().count());
+                lines.push(Line::styled(format!("{}{}", " ".repeat(pad), user), Style::default().fg(Color::Cyan)));
+                lines.push(Line::styled(format!("AI：{}", a), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)));
+                lines.push(Line::raw(""));
+            }
+            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" AI 对话 · Rust 原型 "));
+            f.render_widget(body, chunks[1]);
+            let input = Paragraph::new(format!("› {}", app.ai_input)).wrap(Wrap { trim: false })
+                .block(Block::default().borders(Borders::ALL).title(" 输入 · Enter 发送 · Esc 返回 "));
+            f.render_widget(input, chunks[2]);
+            return;
+        }
         let cell = ((chunks[1].width.saturating_sub(2)) / app.cols as u16).max(8) as usize;
         let mut lines: Vec<Line> = Vec::new();
         for row in app.apps.chunks(app.cols) {
@@ -121,6 +188,16 @@ fn main() -> io::Result<()> {
         draw(&mut terminal, &mut app);
         if let Event::Key(k) = event::read()? {
             if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') { break; }
+            if app.mode == "ai" {
+                match k.code {
+                    KeyCode::Esc => { app.mode = "apps"; app.message.clear(); }
+                    KeyCode::Enter => app.send_ai(),
+                    KeyCode::Backspace => { app.ai_input.pop(); }
+                    KeyCode::Char(c) => app.ai_input.push(c),
+                    _ => {}
+                }
+                continue;
+            }
             match k.code {
                 KeyCode::Char('q') => break,
                 KeyCode::Char('r') => app.refresh(),
