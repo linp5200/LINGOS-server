@@ -325,11 +325,15 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 if i + 1 == total && !app.ai_busy {
                     for ev in &app.ai_events {
                         let kind = ev.get("kind").and_then(|x| x.as_str()).unwrap_or("");
-                        let text = if kind == "tool" || kind == "tool_result" {
+                        let text = if kind == "tool" {
                             let tool = ev.get("tool").and_then(|x| x.as_str()).unwrap_or("工具");
                             let why = ev.get("why").and_then(|x| x.as_str()).unwrap_or("");
                             let args = ev.get("args").and_then(|x| x.as_str()).unwrap_or("");
                             if why.is_empty() { format!("{} {}", tool, args) } else { format!("{} 说明：{} 参数 {}", tool, why, args) }
+                        } else if kind == "tool_result" {
+                            let tool = ev.get("tool").and_then(|x| x.as_str()).unwrap_or("工具");
+                            let result = ev.get("result").or_else(|| ev.get("text")).map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string())).unwrap_or_default();
+                            format!("{} 返回 {}", tool, result)
                         } else {
                             ev.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string()
                         };
