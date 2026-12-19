@@ -221,11 +221,11 @@ enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String),
 enum ConfigRollback { Model(String), Thinking(String), Tools(bool), ThinkingShow(bool) }
 enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Refresh { apps: Vec<String>, health: String, authed: bool, gen: u64 }, Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>, u64), SessionDelete(Result<serde_json::Value, String>, u64), SessionRename(Result<serde_json::Value, String>, String, u64), Ai { gen: u64, dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
-struct App { api: Api, mouse_enabled: bool, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, apps: Vec<String>, selected: usize, message: String, cols: usize,
+struct App { api: Api, mouse_enabled: bool, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, sandbox_busy: bool, mcp_action_busy: bool, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
     ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, mcp_offset: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_offset: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, sessions_offset: usize, session_filter: String, session_searching: bool, ai_scroll: u16, ai_follow: bool, info_scroll: u16, mcp_confirm: Option<bool>, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
 impl App {
-    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, loads: Vec::new(), ai_busy: false, ai_rx: None, ai_pending_text: String::new(), ai_turn_session: String::new(), ai_load_gen: 0, ai_loading: false, config_busy: false, settings_saving: false, refresh_gen: 0, session_gen: 0, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
+    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, loads: Vec::new(), ai_busy: false, ai_rx: None, ai_pending_text: String::new(), ai_turn_session: String::new(), ai_load_gen: 0, ai_loading: false, config_busy: false, settings_saving: false, refresh_gen: 0, session_gen: 0, sandbox_busy: false, mcp_action_busy: false, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
         mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, mcp_offset: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_offset: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, sessions_offset: 0, session_filter: String::new(), session_searching: false, ai_scroll: 0, ai_follow: true, info_scroll: 0, mcp_confirm: None, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
@@ -413,6 +413,7 @@ impl App {
         });
     }
     fn mcp_decide(&mut self, approve: bool) {
+        if self.mcp_action_busy { self.message = "审批提交中，请稍候".into(); return; }
         let Some(m) = self.mcp_pending.get(self.mcp_selected) else { return; };
         if self.mcp_confirm != Some(approve) {
             self.mcp_confirm = Some(approve);
@@ -430,6 +431,7 @@ impl App {
         let path = if approve { "/api/mcp/approve" } else { "/api/mcp/reject" }.to_string();
         let api = self.api.clone();
         let root = self.mcp_root_key.clone();
+        self.mcp_action_busy = true;
         let (tx, rx) = mpsc::channel();
         self.loads.push(rx);
         self.message = "提交审批…".into();
@@ -489,11 +491,13 @@ impl App {
                 return;
             }
             LoadUpdate::Sandbox(result) => {
+                self.sandbox_busy = false;
                 if self.mode != "dsh" { return; }
                 match result { Ok(_) => { self.message = "权限/工作区已更新".into(); self.load_info("/api/dsh/health", "dsh"); }, Err(e) => self.message = format!("权限切换失败：{e}") }
                 return;
             }
             LoadUpdate::McpAction(result, approve) => {
+                self.mcp_action_busy = false;
                 if self.mode != "mcp" { return; }
                 match result {
                     Ok(_) => { self.mcp_root_key.clear(); self.mcp_editing = false; self.message = if approve { "MCP 已批准".into() } else { "MCP 已拒绝".into() }; self.load_mcp(); }
@@ -1072,7 +1076,9 @@ fn main() -> io::Result<()> {
                     match k.code {
                         KeyCode::Esc => { app.workspace_editing = false; }
                         KeyCode::Enter => {
+                            if app.sandbox_busy { app.message = "权限操作中，请稍候".into(); continue; }
                             let ws = app.workspace_value.clone();
+                            app.sandbox_busy = true;
                             app.workspace_editing = false;
                             app.message = "保存工作区中…".into();
                             let api = app.api.clone();
@@ -1093,8 +1099,10 @@ fn main() -> io::Result<()> {
                 if matches!(k.code, KeyCode::Esc | KeyCode::Char('q')) { app.mode = "apps"; app.message.clear(); continue; }
                 let mode = match k.code { KeyCode::Char('1') => "read-only", KeyCode::Char('2') => "workspace-write", KeyCode::Char('3') => "danger-full-access", _ => "" };
                 if !mode.is_empty() {
+                    if app.sandbox_busy { app.message = "权限操作中，请稍候".into(); continue; }
                     let api = app.api.clone();
                     let m = mode.to_string();
+                    app.sandbox_busy = true;
                     app.message = "切换权限中…".into();
                     let (tx, rx) = mpsc::channel();
                     app.loads.push(rx);
