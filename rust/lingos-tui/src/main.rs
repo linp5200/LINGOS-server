@@ -527,8 +527,8 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         let body = Paragraph::new(lines).wrap(Wrap { trim: false })
             .block(Block::default().borders(Borders::ALL).title(" 应用 · 横向网格（Rust 原型） "));
         f.render_widget(body, chunks[1]);
-        let footer = Paragraph::new(app.message.as_str()).wrap(Wrap { trim: true })
-            .block(Block::default().borders(Borders::ALL).title(" 状态 / ↑↓ 选择 · Enter 打开 · r 刷新 · q 退出 "));
+        let footer = Paragraph::new(format!(" [? 帮助]  [w 工作区/权限]  {}\n ↑↓/j k 选择 · Enter 打开 · r 刷新 · q 退出", app.message)).wrap(Wrap { trim: true })
+            .block(Block::default().borders(Borders::ALL).title(" 状态 "));
         f.render_widget(footer, chunks[2]);
     }).ok();
 }
@@ -799,8 +799,10 @@ fn main() -> io::Result<()> {
                 let cell = ((size.width.saturating_sub(2)) / cols as u16).max(8) as usize;
                 let row = m.row as usize;
                 let col = m.column as usize;
-                let info_mode = matches!(app.mode, "devices" | "system" | "files" | "scenes" | "security" | "overview" | "dsh" | "settings");
-                if info_mode && row == footer_row {
+                if app.mode == "apps" && row == footer_row {
+                    if (1..=8).contains(&col) { app.mode = "help"; }
+                    else if (11..=26).contains(&col) { app.load_info("/api/dsh/health", "dsh"); }
+                } else if info_mode && row == footer_row {
                     app.mode = "apps"; app.info_scroll = 0; app.message.clear();
                 } else if app.mode == "mcp" && row == footer_row {
                     if (1..=8).contains(&col) { app.mcp_decide(true); }
