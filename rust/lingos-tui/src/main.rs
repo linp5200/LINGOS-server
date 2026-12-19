@@ -2,10 +2,10 @@
 use std::{fs, io, sync::mpsc, time::Duration};
 use ratatui::{
     backend::CrosstermBackend,
-    layout::{Constraint, Direction, Layout},
+    layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, Paragraph, Wrap},
     Terminal,
 };
 use unicode_width::UnicodeWidthStr;
@@ -833,6 +833,17 @@ fn splash(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<(
     Ok(())
 }
 
+fn modal(f: &mut ratatui::Frame, title: &str, text: &str) {
+    let area = f.area();
+    let w = area.width.min(58).max(20);
+    let h = 5.min(area.height);
+    let x = area.x + (area.width.saturating_sub(w)) / 2;
+    let y = area.y + (area.height.saturating_sub(h)) / 2;
+    let rect = Rect::new(x, y, w, h);
+    f.render_widget(Clear, rect);
+    f.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }).block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(Color::Yellow)).title(title)), rect);
+}
+
 fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
     let size = terminal.size().unwrap_or_default();
     app.cols = if size.width >= 72 { 3 } else { 2 };
@@ -867,6 +878,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" AI 会话列表 · ↑↓ 选择 · Enter 打开 · Esc 返回 "));
             f.render_widget(body, chunks[1]);
             f.render_widget(Paragraph::new(" [新建 n] [重命名 r] [删除 d] [搜索 s] [返回 Esc]").block(Block::default().borders(Borders::ALL).title(" 会话管理 ")), chunks[2]);
+            if app.confirm_delete { modal(f, "确认删除会话", "再按一次 Ctrl-D 删除当前会话；Esc 取消"); }
             return;
         }
         if app.mode == "ai" {
@@ -955,6 +967,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let input_line = Line::from(vec![Span::raw(left_text), Span::raw(" ".repeat(pad)), Span::styled(btn, Style::default().fg(Color::Cyan))]);
             let input = Paragraph::new(input_line).block(Block::default().borders(Borders::ALL).title(" [会话] 列表 · Enter 发送 · 点击右侧[发送] · Esc 返回 "));
             f.render_widget(input, chunks[2]);
+            if app.confirm_delete { modal(f, "确认删除会话", "再按一次 Ctrl-D 删除当前会话；Esc 取消"); }
             return;
         }
         if app.mode == "help" {
@@ -1072,6 +1085,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             f.render_widget(body, chunks[1]);
             let footer = if app.appcenter_online { " [Tab 已安装] [i 安装在线应用] [↑↓ 选择] [Esc 返回]".to_string() } else { " [Tab 在线商店] [i 本地导入] [t 启停] [x 卸载] [Esc 返回]".to_string() };
             f.render_widget(Paragraph::new(footer).block(Block::default().borders(Borders::ALL)), chunks[2]);
+            if app.appcenter_confirm { modal(f, "确认卸载应用", "再按一次 x 确认卸载本地插件；Esc 取消"); }
             return;
         }
         let rows = ((chunks[1].height.saturating_sub(2) / 2).saturating_sub(1)).clamp(2, 4) as usize;
