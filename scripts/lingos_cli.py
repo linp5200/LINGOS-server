@@ -424,7 +424,8 @@ def main(argv: list[str]) -> int:
                 from urllib.parse import urlparse
                 parsed = urlparse(url)
                 local = parsed.hostname in ("127.0.0.1", "localhost", "::1")
-                if local and not args.no_start and not port_open(parsed.port or (443 if parsed.scheme == "https" else 80)):
+                explicit_url = bool(args.url or os.environ.get("LINGOS_URL"))
+                if local and not args.remote and not args.no_start and not explicit_url and not port_open(parsed.port or (443 if parsed.scheme == "https" else 80)):
                     print("lingos: 服务未运行，正在启动…", file=sys.stderr)
                     rc = start("")
                     if rc != 0:
