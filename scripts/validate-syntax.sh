@@ -19,12 +19,12 @@ done
 note "== Python 语法 =="
 while IFS= read -r f; do
     python3 -m py_compile "$f" 2>/tmp/syntax.err || { bad "$f"; cat /tmp/syntax.err; }
-done < <(find . -type f -name '*.py' -not -path './.git/*')
+done < <(find . -type f -name '*.py' -not -path './.git/*' -not -path './rust/lingos-tui/target/*' -not -path './node_modules/*')
 
 note "== JSON =="
 while IFS= read -r f; do
     python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$f" 2>/tmp/syntax.err || { bad "$f"; cat /tmp/syntax.err; }
-done < <(find . -type f -name '*.json' -not -path './.git/*')
+done < <(find . -type f -name '*.json' -not -path './.git/*' -not -path './rust/lingos-tui/target/*' -not -path './node_modules/*')
 
 note "== YAML =="
 while IFS= read -r f; do
