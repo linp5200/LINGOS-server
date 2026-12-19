@@ -110,10 +110,10 @@ enum AiUpdate { Progress(Vec<serde_json::Value>), Done(String), Error(String) }
 
 struct App { api: Api, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, session_filter: String, session_searching: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, session_filter: String, session_searching: bool, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
 impl App {
     fn new(api: Api) -> Self { Self { api, ai_busy: false, ai_rx: None, ai_pending_text: String::new(), apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, session_filter: String::new(), session_searching: false, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, session_filter: String::new(), session_searching: false, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -129,6 +129,8 @@ impl App {
             if let Some(s) = v.get("settings") {
                 if let Some(m) = s.get("ai_model").and_then(|x| x.as_str()) { self.ai_model = m.to_string(); }
                 if let Some(t) = s.get("ai_thinking_mode").and_then(|x| x.as_str()) { self.ai_thinking = t.to_string(); }
+                if let Some(v) = s.get("ai_show_tools").and_then(|x| x.as_str()) { self.ai_show_tools = !matches!(v, "0" | "false" | "False"); }
+                if let Some(v) = s.get("ai_show_thinking").and_then(|x| x.as_str()) { self.ai_show_thinking = !matches!(v, "0" | "false" | "False"); }
             }
         }
         let mut sid = String::new();
@@ -171,6 +173,22 @@ impl App {
         match self.api.delete(&format!("/api/ai/sessions/{}", self.ai_session)) {
             Ok(_) => { self.ai_index = 0; self.load_ai(); self.message = "会话已删除".into(); }
             Err(e) => self.message = format!("删除失败：{e}"),
+        }
+    }
+    fn toggle_tools(&mut self) {
+        self.ai_show_tools = !self.ai_show_tools;
+        let body = serde_json::json!({"ai_show_tools": if self.ai_show_tools { "1" } else { "0" }});
+        match self.api.post("/api/settings", body) {
+            Ok(_) => self.message = format!("工具显示：{}", if self.ai_show_tools { "开" } else { "关" }),
+            Err(e) => self.message = format!("保存失败：{e}"),
+        }
+    }
+    fn toggle_thinking(&mut self) {
+        self.ai_show_thinking = !self.ai_show_thinking;
+        let body = serde_json::json!({"ai_show_thinking": if self.ai_show_thinking { "1" } else { "0" }});
+        match self.api.post("/api/settings", body) {
+            Ok(_) => self.message = format!("思考链显示：{}", if self.ai_show_thinking { "开" } else { "关" }),
+            Err(e) => self.message = format!("保存失败：{e}"),
         }
     }
     fn cycle_model(&mut self) {
@@ -357,7 +375,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         if app.mode == "ai" {
             let w = chunks[1].width.saturating_sub(4) as usize;
             let mut lines: Vec<Line> = vec![Line::styled(format!("✧ {}", if app.ai_title.is_empty() { "AI 助手" } else { &app.ai_title }), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Line::styled(format!("模型 {} · 思考 {}  （Ctrl-O 切换模型，Ctrl-T 切换思考）", app.ai_model, app.ai_thinking), Style::default().fg(Color::DarkGray)), Line::raw("")];
+                Line::styled(format!("模型 {} · 思考 {} · 工具 {} · 思考链 {}  （Ctrl-O/T/E/H 切换）", app.ai_model, app.ai_thinking, if app.ai_show_tools { "开" } else { "关" }, if app.ai_show_thinking { "开" } else { "关" }), Style::default().fg(Color::DarkGray)), Line::raw("")];
             let total = app.ai_history.len();
             for (i, (q, a)) in app.ai_history.iter().enumerate() {
                 let user = format!("你：{}", q);
@@ -366,6 +384,8 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 if i + 1 == total && !app.ai_busy {
                     for ev in &app.ai_events {
                         let kind = ev.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+                        if matches!(kind, "reasoning" | "delta_reasoning") && !app.ai_show_thinking { continue; }
+                        if matches!(kind, "tool" | "tool_result" | "why") && !app.ai_show_tools { continue; }
                         let text = if kind == "tool" {
                             let tool = ev.get("tool").and_then(|x| x.as_str()).unwrap_or("工具");
                             let why = ev.get("why").and_then(|x| x.as_str()).unwrap_or("");
@@ -412,6 +432,12 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let input = Paragraph::new(format!("› {}", app.ai_input)).wrap(Wrap { trim: false })
                 .block(Block::default().borders(Borders::ALL).title(" 输入 · Enter 发送 · Esc 返回 "));
             f.render_widget(input, chunks[2]);
+            return;
+        }
+        if app.mode == "help" {
+            let body = Paragraph::new("方向键 / j k：选择\nEnter：打开当前 App\n鼠标：点击 App、点击左上角查看工作区/权限\nq：退出\nr：刷新\nw：工作区/权限页\n?：关闭帮助\n\nAI 页面：Ctrl-N 新会话 · Ctrl-L 会话列表 · Ctrl-S 切换\nCtrl-R 重命名 · Ctrl-D 删除 · Ctrl-O 模型 · Ctrl-T 思考\nCtrl-E 工具显示 · Ctrl-H 思考链显示 · g 输入 root key\nEsc 返回\n\nPython TUI：./lingos tui --backend python 或 LINGOS_TUI_BACKEND=python").wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 帮助 · Esc / ? 返回 "));
+            f.render_widget(body, chunks[1]);
+            f.render_widget(Paragraph::new("Rust TUI 原型").block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
         if app.mode == "settings" {
@@ -541,6 +567,7 @@ fn main() -> io::Result<()> {
             }
         }
     }
+    println!("\n  LINGOS {}\n  服务：{}\n  操作：方向键 / 鼠标选择 · Enter 打开 · ? 帮助 · q 退出\n", env!("LINGOS_VERSION"), app.api.base);
     enable_raw_mode()?;
     let mut out = io::stdout();
     execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
@@ -552,6 +579,10 @@ fn main() -> io::Result<()> {
         match event::read()? {
             Event::Key(k) => {
             if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') { break; }
+            if app.mode == "help" {
+                if matches!(k.code, KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q') | KeyCode::Char('h')) { app.mode = "apps"; }
+                continue;
+            }
             if app.mode == "settings" {
                 if app.settings_editing {
                     match k.code {
@@ -707,6 +738,8 @@ fn main() -> io::Result<()> {
                     KeyCode::Char('s') if k.modifiers.contains(KeyModifiers::CONTROL) => app.switch_session(),
                     KeyCode::Char('o') if k.modifiers.contains(KeyModifiers::CONTROL) => app.cycle_model(),
                     KeyCode::Char('t') if k.modifiers.contains(KeyModifiers::CONTROL) => app.cycle_thinking(),
+                    KeyCode::Char('e') if k.modifiers.contains(KeyModifiers::CONTROL) => app.toggle_tools(),
+                    KeyCode::Char('h') if k.modifiers.contains(KeyModifiers::CONTROL) => app.toggle_thinking(),
                     KeyCode::Char('d') if k.modifiers.contains(KeyModifiers::CONTROL) => app.delete_session(),
                     KeyCode::Char('r') if k.modifiers.contains(KeyModifiers::CONTROL) => { app.rename_value = app.ai_title.clone(); app.renaming = true; }
                     KeyCode::Char('l') if k.modifiers.contains(KeyModifiers::CONTROL) => { app.sessions_selected = app.ai_index; app.mode = "sessions"; }
@@ -723,6 +756,7 @@ fn main() -> io::Result<()> {
                 KeyCode::Up | KeyCode::Char('k') => app.selected = app.selected.saturating_sub(1),
                 KeyCode::Enter => app.open(app.selected),
                 KeyCode::Char('w') => app.load_info("/api/dsh/health", "dsh"),
+                KeyCode::Char('?') | KeyCode::Char('h') => app.mode = "help",
                 _ => {}
             }
             },
