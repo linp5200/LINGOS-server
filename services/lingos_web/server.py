@@ -921,7 +921,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"logs": items}
         if path == "/api/mcp/settings_safe":
             keys = ("language", "display_name", "weather_city", "recording_keep_days",
-                    "ai_model", "ai_thinking_mode", "ai_show_tools", "ai_show_thinking")
+                    "ai_model", "ai_thinking_mode", "ai_show_tools", "ai_show_thinking", "ai_thinking_card", "ai_tool_card")
             return {"settings": {k: self.store.setting_get(k, "") for k in keys}}
         if path == "/api/mcp/apps":
             apps = [
@@ -3009,6 +3009,7 @@ class Handler(BaseHTTPRequestHandler):
                        "notify_webhook", "notify_email_to", "smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_from",
                        "weather_city",
                        "sms_provider", "sms_key", "sms_url", "alert_action_webhook", "recording_keep_days", "display_name", "language",
+                       "ai_thinking_card", "ai_tool_card",
                        "ai_model", "ai_thinking_mode", "ai_show_tools", "ai_show_thinking")
             for k, v in (body or {}).items():
                 if k not in allowed:

@@ -290,14 +290,14 @@ impl Api {
 }
 
 enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String), Error(String) }
-enum ConfigRollback { Model(String), Thinking(String), Tools(bool), ThinkingShow(bool) }
+enum ConfigRollback { Model(String), Thinking(String), Tools(bool), ThinkingShow(bool), ToolCard(String), ThinkingCard(String) }
 enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String>, gen: u64 }, Mcp(Result<serde_json::Value, String>, u64), AppCenter(Option<serde_json::Value>), AppAction(Result<serde_json::Value, String>, String), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Refresh { apps: Vec<String>, health: String, authed: bool, gen: u64 }, Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>, u64), SessionDelete(Result<serde_json::Value, String>, u64), SessionRename(Result<serde_json::Value, String>, String, u64), Ai { gen: u64, dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
-struct App { api: Api, mouse_enabled: bool, launcher_page: usize, tick: u64, apps_meta: Vec<serde_json::Value>, info_value: Option<serde_json::Value>, appcenter_selected: usize, appcenter_editing: bool, appcenter_path: String, appcenter_confirm: bool, appcenter_saving: bool, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, sandbox_busy: bool, mcp_action_busy: bool, info_gen: u64, mcp_gen: u64, apps: Vec<String>, selected: usize, message: String, cols: usize,
+struct App { api: Api, mouse_enabled: bool, launcher_page: usize, tick: u64, apps_meta: Vec<serde_json::Value>, info_value: Option<serde_json::Value>, appcenter_selected: usize, appcenter_editing: bool, appcenter_path: String, appcenter_confirm: bool, appcenter_saving: bool, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_thinking_card: String, ai_tool_card: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, sandbox_busy: bool, mcp_action_busy: bool, info_gen: u64, mcp_gen: u64, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
     ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, mcp_offset: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_offset: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, sessions_offset: usize, session_filter: String, session_searching: bool, ai_scroll: u16, ai_follow: bool, info_scroll: u16, mcp_confirm: Option<bool>, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
 impl App {
-    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, launcher_page: 0, tick: 0, apps_meta: Vec::new(), info_value: None, appcenter_selected: 0, appcenter_editing: false, appcenter_path: String::new(), appcenter_confirm: false, appcenter_saving: false, loads: Vec::new(), ai_busy: false, ai_rx: None, ai_pending_text: String::new(), ai_turn_session: String::new(), ai_load_gen: 0, ai_loading: false, config_busy: false, settings_saving: false, refresh_gen: 0, session_gen: 0, sandbox_busy: false, mcp_action_busy: false, info_gen: 0, mcp_gen: 0, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
+    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, launcher_page: 0, tick: 0, apps_meta: Vec::new(), info_value: None, appcenter_selected: 0, appcenter_editing: false, appcenter_path: String::new(), appcenter_confirm: false, appcenter_saving: false, loads: Vec::new(), ai_busy: false, ai_rx: None, ai_pending_text: String::new(), ai_turn_session: String::new(), ai_thinking_card: "auto".into(), ai_tool_card: "auto".into(), ai_load_gen: 0, ai_loading: false, config_busy: false, settings_saving: false, refresh_gen: 0, session_gen: 0, sandbox_busy: false, mcp_action_busy: false, info_gen: 0, mcp_gen: 0, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
         mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, mcp_offset: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_offset: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, sessions_offset: 0, session_filter: String::new(), session_searching: false, ai_scroll: 0, ai_follow: true, info_scroll: 0, mcp_confirm: None, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
@@ -359,6 +359,8 @@ impl App {
                 if let Some(t) = s.get("ai_thinking_mode").and_then(|x| x.as_str()) { self.ai_thinking = t.to_string(); }
                 if let Some(v) = s.get("ai_show_tools").and_then(|x| x.as_str()) { self.ai_show_tools = !matches!(v, "0" | "false" | "False"); }
                 if let Some(v) = s.get("ai_show_thinking").and_then(|x| x.as_str()) { self.ai_show_thinking = !matches!(v, "0" | "false" | "False"); }
+                if let Some(v) = s.get("ai_thinking_card").and_then(|x| x.as_str()).filter(|v| !v.is_empty()) { self.ai_thinking_card = v.to_string(); }
+                if let Some(v) = s.get("ai_tool_card").and_then(|x| x.as_str()).filter(|v| !v.is_empty()) { self.ai_tool_card = v.to_string(); }
             }
         }
         let mut sid = String::new();
@@ -452,6 +454,20 @@ impl App {
         let i = modes.iter().position(|m| *m == self.ai_thinking).unwrap_or(0);
         self.ai_thinking = modes[(i + 1) % modes.len()].to_string();
         self.save_config_async(serde_json::json!({"ai_thinking_mode": self.ai_thinking}), format!("思考强度：{}", self.ai_thinking), ConfigRollback::Thinking(old));
+    }
+    fn cycle_tool_card(&mut self) {
+        if self.config_busy { self.message = "配置保存中，请稍候".into(); return; }
+        let old = self.ai_tool_card.clone();
+        let modes = ["auto", "always", "never"]; let i = modes.iter().position(|m| *m == old).unwrap_or(0);
+        self.ai_tool_card = modes[(i + 1) % 3].to_string();
+        self.save_config_async(serde_json::json!({"ai_tool_card": self.ai_tool_card}), format!("工具卡片：{}", self.ai_tool_card), ConfigRollback::ToolCard(old));
+    }
+    fn cycle_thinking_card(&mut self) {
+        if self.config_busy { self.message = "配置保存中，请稍候".into(); return; }
+        let old = self.ai_thinking_card.clone();
+        let modes = ["auto", "always", "never"]; let i = modes.iter().position(|m| *m == old).unwrap_or(0);
+        self.ai_thinking_card = modes[(i + 1) % 3].to_string();
+        self.save_config_async(serde_json::json!({"ai_thinking_card": self.ai_thinking_card}), format!("思考链卡片：{}", self.ai_thinking_card), ConfigRollback::ThinkingCard(old));
     }
     fn new_session(&mut self) {
         self.ai_busy = false; self.ai_rx = None; self.ai_pending_text.clear(); self.ai_turn_session.clear();
@@ -638,6 +654,8 @@ impl App {
                             ConfigRollback::Thinking(v) => self.ai_thinking = v,
                             ConfigRollback::Tools(v) => self.ai_show_tools = v,
                             ConfigRollback::ThinkingShow(v) => self.ai_show_thinking = v,
+                            ConfigRollback::ToolCard(v) => self.ai_tool_card = v,
+                            ConfigRollback::ThinkingCard(v) => self.ai_thinking_card = v,
                         }
                         self.message = format!("保存失败：{e}");
                     }
@@ -834,6 +852,8 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 Line::styled(format!("思考 {}  [点击切换]", app.ai_thinking), Style::default().fg(Color::DarkGray)),
                 Line::styled(format!("工具 {}  [点击切换]", if app.ai_show_tools { "开" } else { "关" }), Style::default().fg(Color::DarkGray)),
                 Line::styled(format!("思考链 {}  [点击切换]", if app.ai_show_thinking { "开" } else { "关" }), Style::default().fg(Color::DarkGray)),
+                Line::styled(format!("工具卡片 {}  [点击切换]", app.ai_tool_card), Style::default().fg(Color::DarkGray)),
+                Line::styled(format!("思考链卡片 {}  [点击切换]", app.ai_thinking_card), Style::default().fg(Color::DarkGray)),
                 Line::raw("")];
             let total = app.ai_history.len();
             for (i, (q, a)) in app.ai_history.iter().enumerate() {
@@ -843,8 +863,8 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 if i + 1 == total && !app.ai_busy {
                     for ev in &app.ai_events {
                         let kind = ev.get("kind").and_then(|x| x.as_str()).unwrap_or("");
-                        if matches!(kind, "reasoning" | "delta_reasoning") && !app.ai_show_thinking { continue; }
-                        if matches!(kind, "tool" | "tool_result" | "why") && !app.ai_show_tools { continue; }
+                        if matches!(kind, "reasoning" | "delta_reasoning") && !(app.ai_show_thinking && app.ai_thinking_card == "always") { continue; }
+                        if matches!(kind, "tool" | "tool_result" | "why") && !(app.ai_show_tools && app.ai_tool_card == "always") { continue; }
                         let text = if kind == "tool" {
                             let tool = ev.get("tool").and_then(|x| x.as_str()).unwrap_or("工具");
                             let why = ev.get("why").and_then(|x| x.as_str()).unwrap_or("");
@@ -875,8 +895,8 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 lines.push(Line::styled(format!("{}{}", " ".repeat(pad), user), Style::default().fg(Color::Cyan)));
                 for ev in &app.ai_events {
                     let kind = ev.get("kind").and_then(|x| x.as_str()).unwrap_or("");
-                    if matches!(kind, "reasoning" | "delta_reasoning") && !app.ai_show_thinking { continue; }
-                    if matches!(kind, "tool" | "tool_result" | "why") && !app.ai_show_tools { continue; }
+                    if matches!(kind, "reasoning" | "delta_reasoning") && !(app.ai_show_thinking && (app.ai_thinking_card == "auto" || app.ai_thinking_card == "always")) { continue; }
+                    if matches!(kind, "tool" | "tool_result" | "why") && !(app.ai_show_tools && (app.ai_tool_card == "auto" || app.ai_tool_card == "always")) { continue; }
                     let text = if kind == "tool" {
                         let tool = ev.get("tool").and_then(|x| x.as_str()).unwrap_or("工具");
                         let why = ev.get("why").and_then(|x| x.as_str()).unwrap_or("");
@@ -1526,7 +1546,7 @@ fn main() -> io::Result<()> {
                         app.sessions_selected = shown.iter().position(|&i| i == app.ai_index).unwrap_or(0);
                         app.sessions_offset = 0; app.mode = "sessions";
                     } else if row == size.height.saturating_sub(2) as usize && col >= send_left && !app.ai_input.trim().is_empty() { app.send_ai(); }
-                    else { match row { 5 => app.cycle_model(), 6 => app.cycle_thinking(), 7 => app.toggle_tools(), 8 => app.toggle_thinking(), _ => {} } }
+                    else { match row { 5 => app.cycle_model(), 6 => app.cycle_thinking(), 7 => app.toggle_tools(), 8 => app.toggle_thinking(), 9 => app.cycle_tool_card(), 10 => app.cycle_thinking_card(), _ => {} } }
                 } else if app.mode == "sessions" && row == footer_row {
                     if (1..=8).contains(&col) { app.mode = "ai"; app.new_session(); }
                     else if (10..=18).contains(&col) {
