@@ -110,9 +110,16 @@ jobs:
           mkdir -p /tmp/release_files
           # 每个架构 artifact 独立子目录——find 收集全部 tar.gz（避免 merge 覆盖）
           find /tmp/artifacts -name '*.tar.gz' -exec cp -n {} /tmp/release_files/ \;
-          find /tmp/artifacts -name 'lingos-tui' -type f -exec sh -c 'for f; do d=$(basename "$(dirname "$f")"); arch=${d#lingos-tui-}; cp -n "$f" "/tmp/release_files/lingos-tui-${GITHUB_REF_NAME}-${arch}"; done' sh {} +
-          for f in /tmp/release_files/lingos-tui-*; do [ -f "$f" ] && chmod +x "$f"; done
           VERSION="${GITHUB_REF_NAME#v}"
+          for f in /tmp/release_files/LINGOS_server_linux_v*_*_*.tar.gz; do
+            [ -f "$f" ] || continue
+            base=$(basename "$f")
+            arch=$(printf '%s' "$base" | grep -oE '(x86_64|aarch64)' | head -1)
+            kind=$(printf '%s' "$base" | sed -E 's/.*_(allbin|sysbin|plugin)\.tar\.gz$/\1/')
+            mv "$f" "/tmp/release_files/lingos-server-${VERSION}-linux-${arch}-${kind}.tar.gz"
+          done
+          find /tmp/artifacts -name 'lingos-tui' -type f -exec sh -c 'for f; do d=$(basename "$(dirname "$f")"); arch=${d#lingos-tui-}; cp -n "$f" "/tmp/release_files/lingos-tui-${VERSION}-linux-${arch}"; done' sh {} +
+          for f in /tmp/release_files/lingos-tui-*; do [ -f "$f" ] && chmod +x "$f"; done
           sed "s/^VERSION=.*/VERSION=\"${VERSION}\"/" scripts/install-lingos.sh > /tmp/release_files/install-lingos.sh
           chmod +x /tmp/release_files/install-lingos.sh
           (cd /tmp/release_files && sha256sum *.tar.gz lingos-tui-* > SHA256SUMS.txt)

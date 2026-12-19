@@ -10,13 +10,22 @@ compat = json.loads((Path(__file__).resolve().parent.parent / 'deploy' / 'dsh' /
 assets = {}
 for f in root.glob('*.tar.gz'):
     name = f.name
-    if '_aarch64_' in name:
-        arch = 'aarch64'
-    elif '_x86_64_' in name:
-        arch = 'x86_64'
+    arch = ''
+    kind = ''
+    if name.startswith('lingos-server-') and name.endswith('.tar.gz'):
+        parts = name[:-7].split('-')
+        if len(parts) >= 5 and parts[-2] in ('x86_64', 'aarch64'):
+            arch = parts[-2]; kind = parts[-1]
     else:
+        if '_aarch64_' in name:
+            arch = 'aarch64'
+        elif '_x86_64_' in name:
+            arch = 'x86_64'
+        if arch:
+            kind = name.split('_')[-1].replace('.tar.gz', '')
+    if not arch or not kind:
         continue
-    assets.setdefault(arch, {})[name.split('_')[-1].replace('.tar.gz', '')] = {
+    assets.setdefault(arch, {})[kind] = {
         'name': name, 'url': f'{base}/{name}',
         'sha256': hashlib.sha256(f.read_bytes()).hexdigest(),
         'size': f.stat().st_size,
