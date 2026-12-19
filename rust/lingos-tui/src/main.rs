@@ -219,7 +219,7 @@ impl Api {
 
 enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String), Error(String) }
 enum ConfigRollback { Model(String), Thinking(String), Tools(bool), ThinkingShow(bool) }
-enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>), Sandbox(Result<serde_json::Value, String>), Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, Ai { dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
+enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>), Sandbox(Result<serde_json::Value, String>), Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>), SessionDelete(Result<serde_json::Value, String>), SessionRename(Result<serde_json::Value, String>, String), Ai { dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
 struct App { api: Api, mouse_enabled: bool, load_rx: Option<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
@@ -310,10 +310,15 @@ impl App {
         }
         self.confirm_delete = false;
         if self.ai_session.is_empty() { self.message = "没有可删除的会话".into(); return; }
-        match self.api.delete(&format!("/api/ai/sessions/{}", self.ai_session)) {
-            Ok(_) => { self.ai_index = 0; self.load_ai(); self.message = "会话已删除".into(); }
-            Err(e) => self.message = format!("删除失败：{e}"),
-        }
+        let api = self.api.clone();
+        let sid = self.ai_session.clone();
+        self.message = "删除会话中…".into();
+        let (tx, rx) = mpsc::channel();
+        self.load_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = api.delete(&format!("/api/ai/sessions/{}", sid));
+            let _ = tx.send(LoadUpdate::SessionDelete(result));
+        });
     }
     fn save_config_async(&mut self, body: serde_json::Value, success: String, rollback: ConfigRollback) {
         let api = self.api.clone();
@@ -348,17 +353,14 @@ impl App {
         self.save_config_async(serde_json::json!({"ai_thinking_mode": self.ai_thinking}), format!("思考强度：{}", self.ai_thinking), ConfigRollback::Thinking(old));
     }
     fn new_session(&mut self) {
-        match self.api.post("/api/ai/sessions", serde_json::json!({"title": "Rust 新会话"})) {
-            Ok(v) => {
-                self.ai_session = v.get("session_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                self.ai_title = "Rust 新会话".into();
-                self.ai_history.clear();
-                self.ai_events.clear();
-                self.ai_index = 0; self.ai_scroll = 0; self.ai_follow = true;
-                self.message = "已新建会话".into();
-            }
-            Err(e) => self.message = format!("新建会话失败：{e}"),
-        }
+        let api = self.api.clone();
+        self.message = "新建会话中…".into();
+        let (tx, rx) = mpsc::channel();
+        self.load_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = api.post("/api/ai/sessions", serde_json::json!({"title": "Rust 新会话"}));
+            let _ = tx.send(LoadUpdate::SessionNew(result));
+        });
     }
     fn switch_session(&mut self) {
         self.ai_index = self.ai_index.saturating_add(1);
@@ -442,6 +444,26 @@ impl App {
                     Ok(_) => { self.mcp_root_key.clear(); self.mcp_editing = false; self.message = if approve { "MCP 已批准".into() } else { "MCP 已拒绝".into() }; self.load_mcp(); }
                     Err(e) => self.message = format!("MCP 操作失败：{e}"),
                 }
+                return;
+            }
+            LoadUpdate::SessionNew(result) => {
+                match result {
+                    Ok(v) => {
+                        self.ai_session = v.get("session_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        self.ai_title = "Rust 新会话".into();
+                        self.ai_history.clear(); self.ai_events.clear(); self.ai_index = 0; self.ai_scroll = 0; self.ai_follow = true;
+                        self.message = "已新建会话".into();
+                    }
+                    Err(e) => self.message = format!("新建会话失败：{e}"),
+                }
+                return;
+            }
+            LoadUpdate::SessionDelete(result) => {
+                match result { Ok(_) => { self.ai_index = 0; self.message = "会话已删除".into(); self.load_ai(); }, Err(e) => self.message = format!("删除失败：{e}") }
+                return;
+            }
+            LoadUpdate::SessionRename(result, title) => {
+                match result { Ok(_) => { self.ai_title = title; self.message = "会话已重命名".into(); }, Err(e) => self.message = format!("重命名失败：{e}") }
                 return;
             }
             LoadUpdate::Config { result, success, rollback } => {
@@ -1075,11 +1097,18 @@ fn main() -> io::Result<()> {
                     match k.code {
                         KeyCode::Esc => { app.renaming = false; app.rename_value.clear(); }
                         KeyCode::Enter => {
-                            let body = serde_json::json!({"title": app.rename_value.trim()});
-                            match app.api.post(&format!("/api/ai/sessions/{}/rename", app.ai_session), body) {
-                                Ok(_) => { app.ai_title = app.rename_value.trim().to_string(); app.renaming = false; app.message = "会话已重命名".into(); }
-                                Err(e) => { app.message = format!("重命名失败：{e}"); }
-                            }
+                            let title = app.rename_value.trim().to_string();
+                            let body = serde_json::json!({"title": title});
+                            let api = app.api.clone();
+                            let sid = app.ai_session.clone();
+                            app.renaming = false;
+                            app.message = "重命名中…".into();
+                            let (tx, rx) = mpsc::channel();
+                            app.load_rx = Some(rx);
+                            std::thread::spawn(move || {
+                                let result = api.post(&format!("/api/ai/sessions/{}/rename", sid), body);
+                                let _ = tx.send(LoadUpdate::SessionRename(result, title));
+                            });
                         }
                         KeyCode::Backspace => { app.rename_value.pop(); }
                         KeyCode::Char(c) => app.rename_value.push(c),
