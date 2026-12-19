@@ -811,6 +811,28 @@ impl App {
 
 }
 
+fn splash(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<()> {
+    if std::env::var("LINGOS_TUI_NO_ANIM").map(|v| v == "1" || v == "true").unwrap_or(false) || std::env::var("TERM").unwrap_or_default() == "dumb" { return Ok(()); }
+    let logo = [
+        "  ██╗     ██╗███╗   ██╗ ██████╗  ██████╗ ███████╗",
+        "  ██║     ██║████╗  ██║██╔════╝ ██╔═══██╗██╔════╝",
+        "  ██║     ██║██╔██╗ ██║██║  ███╗██║   ██║███████╗",
+        "  ██║     ██║██║╚██╗██║██║   ██║██║   ██║╚════██║",
+        "  ███████╗██║██║ ╚████║╚██████╔╝╚██████╔╝███████║",
+        "  ╚══════╝╚═╝╚═╝  ╚═══╝ ╚═════╝  ╚═════╝ ╚══════╝",
+    ];
+    for n in 1..=logo.len() {
+        terminal.draw(|f| {
+            let lines: Vec<Line> = logo[..n].iter().map(|x| Line::styled(*x, Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))).collect();
+            let p = Paragraph::new(lines).alignment(ratatui::layout::Alignment::Center);
+            f.render_widget(p, f.area());
+        })?;
+        std::thread::sleep(Duration::from_millis(70));
+    }
+    std::thread::sleep(Duration::from_millis(180));
+    Ok(())
+}
+
 fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
     let size = terminal.size().unwrap_or_default();
     app.cols = if size.width >= 72 { 3 } else { 2 };
@@ -1186,6 +1208,7 @@ fn main() -> io::Result<()> {
     let mut out = io::stdout();
     execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(out))?;
+    splash(&mut terminal)?;
     loop {
         app.tick = app.tick.wrapping_add(1);
         draw(&mut terminal, &mut app);
