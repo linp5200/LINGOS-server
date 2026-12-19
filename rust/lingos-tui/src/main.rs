@@ -78,6 +78,24 @@ fn wrap_lines(lines: &[Line], width: usize) -> Vec<Line<'static>> {
     out
 }
 
+fn markdown_lines(text: &str) -> Vec<Line<'static>> {
+    let mut out = Vec::new();
+    let mut in_code = false;
+    for raw in text.lines() {
+        let t = raw.trim_end();
+        if t.trim_start().starts_with("```") { in_code = !in_code; out.push(Line::styled("  ── 代码 ──", Style::default().fg(Color::DarkGray))); continue; }
+        if in_code { out.push(Line::styled(format!("  {t}"), Style::default().fg(Color::LightCyan))); continue; }
+        if let Some(h) = t.strip_prefix("### ") { out.push(Line::styled(h.to_string(), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))); }
+        else if let Some(h) = t.strip_prefix("## ") { out.push(Line::styled(h.to_string(), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))); }
+        else if let Some(h) = t.strip_prefix("# ") { out.push(Line::styled(h.to_string(), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))); }
+        else if t.starts_with("- ") || t.starts_with("* ") { out.push(Line::styled(format!("  • {}", &t[2..]), Style::default().fg(Color::White))); }
+        else if t.starts_with("> ") { out.push(Line::styled(format!("  │ {}", &t[2..]), Style::default().fg(Color::DarkGray))); }
+        else { out.push(Line::styled(t.to_string(), Style::default().fg(Color::White))); }
+    }
+    if out.is_empty() { out.push(Line::styled(text.to_string(), Style::default().fg(Color::White))); }
+    out
+}
+
 fn is_secret_key(key: &str) -> bool {
     let k = key.to_lowercase();
     ["token", "pass", "secret", "key", "webhook", "url", "email", "miio_devices"].iter().any(|x| k.contains(x))
@@ -221,11 +239,11 @@ enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String),
 enum ConfigRollback { Model(String), Thinking(String), Tools(bool), ThinkingShow(bool) }
 enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String>, gen: u64 }, Mcp(Result<serde_json::Value, String>, u64), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Refresh { apps: Vec<String>, health: String, authed: bool, gen: u64 }, Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>, u64), SessionDelete(Result<serde_json::Value, String>, u64), SessionRename(Result<serde_json::Value, String>, String, u64), Ai { gen: u64, dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
-struct App { api: Api, mouse_enabled: bool, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, sandbox_busy: bool, mcp_action_busy: bool, info_gen: u64, mcp_gen: u64, apps: Vec<String>, selected: usize, message: String, cols: usize,
+struct App { api: Api, mouse_enabled: bool, launcher_page: usize, tick: u64, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, sandbox_busy: bool, mcp_action_busy: bool, info_gen: u64, mcp_gen: u64, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
     ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, mcp_offset: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_offset: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, sessions_offset: usize, session_filter: String, session_searching: bool, ai_scroll: u16, ai_follow: bool, info_scroll: u16, mcp_confirm: Option<bool>, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
 impl App {
-    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, loads: Vec::new(), ai_busy: false, ai_rx: None, ai_pending_text: String::new(), ai_turn_session: String::new(), ai_load_gen: 0, ai_loading: false, config_busy: false, settings_saving: false, refresh_gen: 0, session_gen: 0, sandbox_busy: false, mcp_action_busy: false, info_gen: 0, mcp_gen: 0, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
+    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, launcher_page: 0, tick: 0, loads: Vec::new(), ai_busy: false, ai_rx: None, ai_pending_text: String::new(), ai_turn_session: String::new(), ai_load_gen: 0, ai_loading: false, config_busy: false, settings_saving: false, refresh_gen: 0, session_gen: 0, sandbox_busy: false, mcp_action_busy: false, info_gen: 0, mcp_gen: 0, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
         mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, mcp_offset: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_offset: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, sessions_offset: 0, session_filter: String::new(), session_searching: false, ai_scroll: 0, ai_follow: true, info_scroll: 0, mcp_confirm: None, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
@@ -695,8 +713,11 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         let area = f.area();
         let chunks = Layout::default().direction(Direction::Vertical)
             .constraints([Constraint::Length(3), Constraint::Min(1), Constraint::Length(3)]).split(area);
+        let spinner = if app.ai_busy || app.loads.is_empty() == false || app.mcp_action_busy || app.sandbox_busy {
+            ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][(app.tick as usize) % 10]
+        } else { " " };
         let header = Paragraph::new(Line::from(vec![
-            Span::styled(" ▣ LINGOS ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" ▣ LINGOS {} ", spinner), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
             Span::raw(format!("  {}  ", app.api.base)),
         ])).block(Block::default().borders(Borders::ALL));
         f.render_widget(header, chunks[0]);
@@ -718,7 +739,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             if lines.is_empty() { lines.push(Line::raw("没有会话")); }
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" AI 会话列表 · ↑↓ 选择 · Enter 打开 · Esc 返回 "));
             f.render_widget(body, chunks[1]);
-            f.render_widget(Paragraph::new("Ctrl-L 打开此列表").block(Block::default().borders(Borders::ALL)), chunks[2]);
+            f.render_widget(Paragraph::new(" [新建 n] [重命名 r] [删除 d] [搜索 s] [返回 Esc]").block(Block::default().borders(Borders::ALL).title(" 会话管理 ")), chunks[2]);
             return;
         }
         if app.mode == "ai" {
@@ -756,7 +777,8 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                         if !label.is_empty() { lines.push(Line::styled(format!("{} {}", label, text.chars().take(100).collect::<String>()), Style::default().fg(Color::DarkGray))); }
                     }
                 }
-                lines.push(Line::styled(format!("AI：{}", a), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)));
+                lines.push(Line::styled("AI", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+                lines.extend(markdown_lines(a));
                 lines.push(Line::raw(""));
             }
             if app.renaming {
@@ -799,10 +821,10 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let input_width = chunks[2].width.saturating_sub(2) as usize;
             let btn = "[发送]";
             let max_left = input_width.saturating_sub(display_width(btn) + 1);
-            let left_text = clip_tail(&format!("› {}", app.ai_input), max_left);
+            let left_text = clip_tail(&format!("[会话] › {}", app.ai_input), max_left);
             let pad = input_width.saturating_sub(display_width(&left_text) + display_width(btn));
             let input_line = Line::from(vec![Span::raw(left_text), Span::raw(" ".repeat(pad)), Span::styled(btn, Style::default().fg(Color::Cyan))]);
-            let input = Paragraph::new(input_line).block(Block::default().borders(Borders::ALL).title(" 输入 · Enter 发送 · 点击右侧[发送] · Esc 返回 "));
+            let input = Paragraph::new(input_line).block(Block::default().borders(Borders::ALL).title(" [会话] 列表 · Enter 发送 · 点击右侧[发送] · Esc 返回 "));
             f.render_widget(input, chunks[2]);
             return;
         }
@@ -820,8 +842,9 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             if app.settings_offset + visible > app.settings_items.len() { app.settings_offset = app.settings_items.len().saturating_sub(visible); }
             for (i, (k, v)) in app.settings_items.iter().enumerate().skip(app.settings_offset).take(visible) {
                 let mark = if i == app.settings_selected { "▍" } else { " " };
-                let shown = if is_secret_key(k) { "***".to_string() } else { clip_display(v, chunks[1].width.saturating_sub(20) as usize) };
-                let line = clip_display(&format!("{mark}{} [{k}] = {shown}", setting_label(k)), chunks[1].width.saturating_sub(2) as usize);
+                let boolv = matches!(v.to_lowercase().as_str(), "1"|"true"|"on"|"yes"|"0"|"false"|"off"|"no");
+                let shown = if is_secret_key(k) { "***".to_string() } else if boolv { if matches!(v.to_lowercase().as_str(), "1"|"true"|"on"|"yes") { "[开]".to_string() } else { "[关]".to_string() } } else { clip_display(v, chunks[1].width.saturating_sub(20) as usize) };
+                let line = clip_display(&format!("{mark}{}  {shown}", setting_label(k)), chunks[1].width.saturating_sub(2) as usize);
                 lines.push(Line::styled(line, if i == app.settings_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
             }
             if lines.is_empty() { lines.push(Line::raw(if app.info.is_empty() { "没有可读取的设置项".to_string() } else { app.info.join(" ") })); }
@@ -829,7 +852,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 let key = app.settings_items.get(app.settings_selected).map(|x| x.0.as_str()).unwrap_or("");
                 let secret = is_secret_key(key);
                 let shown = if secret { "*".repeat(app.settings_edit_value.chars().count()) } else { app.settings_edit_value.clone() };
-                format!("编辑 {} = {}_ ", key, shown)
+                format!("编辑 {} = {}_ ", setting_label(key), shown)
             } else if !app.message.is_empty() { format!("状态：{} ", app.message) } else { String::new() };
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(format!(" 设置 · {}· ↑↓ 选择 · e 编辑 · r 刷新 · Esc 返回 ", edit_title)));
             f.render_widget(body, chunks[1]);
@@ -837,8 +860,15 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             return;
         }
         if app.mode == "dsh" {
-            let summary = format!("权限：{} · 工作区：{}\n\n1 仅查看 · 2 仅工作区 · 3 完全权限 · w 设置工作区 · Esc 返回\n{}", app.dsh_mode, app.dsh_workspace, if app.workspace_editing { format!("工作区输入：{}_", app.workspace_value) } else { String::new() });
-            let body = Paragraph::new(format!("{}\n\n{}", summary, app.info.join("\n"))).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 工作区/权限（全局沙箱） "));
+            let modes = [("read-only", "1 仅查看：AI 只读文件"), ("workspace-write", "2 仅工作区：AI 可写指定目录"), ("danger-full-access", "3 完全权限：AI 可写整个系统")];
+            let mut lines = vec![Line::styled("全局沙箱权限", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Line::raw("")];
+            for (m, label) in modes { let sel = if app.dsh_mode == m { "●" } else { "○" }; lines.push(Line::styled(format!(" {sel} {label}"), if app.dsh_mode == m { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() })); }
+            lines.push(Line::raw(""));
+            lines.push(Line::styled(format!("当前工作区：{}", if app.dsh_workspace.is_empty() { "（未设置）" } else { &app.dsh_workspace }), Style::default().fg(Color::White)));
+            if app.workspace_editing { lines.push(Line::styled(format!("工作区输入：{}_  Enter 保存 / Esc 取消", app.workspace_value), Style::default().fg(Color::Cyan))); }
+            lines.push(Line::raw(""));
+            lines.push(Line::styled("按 1/2/3 切换权限 · 按 w 设置工作区 · Esc 返回", Style::default().fg(Color::DarkGray)));
+            let body = Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(" 工作区/权限（全局沙箱） "));
             f.render_widget(body, chunks[1]);
             let footer = if app.message.is_empty() { "修改将重启 DSH runtime；工作区必须是绝对路径".to_string() } else { format!("状态：{}", app.message) };
             f.render_widget(Paragraph::new(footer).block(Block::default().borders(Borders::ALL)), chunks[2]);
@@ -882,26 +912,36 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             f.render_widget(footer, chunks[2]);
             return;
         }
+        let rows = ((chunks[1].height.saturating_sub(2) / 2).saturating_sub(1)).clamp(2, 4) as usize;
+        let page_size = app.cols * rows;
+        let pages = app.apps.len().saturating_sub(1) / page_size + 1;
+        app.launcher_page = app.launcher_page.min(pages.saturating_sub(1));
+        app.selected = app.selected.min(app.apps.len().saturating_sub(1));
+        app.launcher_page = app.selected / page_size;
+        let start = app.launcher_page * page_size;
         let cell = ((chunks[1].width.saturating_sub(2)) / app.cols as u16).max(8) as usize;
         let mut lines: Vec<Line> = Vec::new();
-        for row in app.apps.chunks(app.cols) {
+        let page_apps: Vec<&String> = app.apps.iter().skip(start).take(page_size).collect();
+        for row in page_apps.chunks(app.cols) {
             let mut spans: Vec<Span> = Vec::new();
             for (c, name) in row.iter().enumerate() {
-                let idx = lines.len() / 2 * app.cols + c;
+                let idx = start + lines.len() / 2 * app.cols + c;
                 let label = clip_display(&format!("{} {} {}", if idx == app.selected { "▍" } else { "▣" }, icon(name), name), cell.saturating_sub(1));
-                spans.push(Span::styled(pad_display(&label, cell), Style::default()));
+                let style = if idx == app.selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() };
+                spans.push(Span::styled(pad_display(&label, cell), style));
             }
             lines.push(Line::from(spans));
             lines.push(Line::raw(""));
         }
-        // Mark selected app row/cell with a highlighted duplicate-free line overlay:
         if let Some(name) = app.apps.get(app.selected) {
             lines.push(Line::styled(format!("▍ 当前选择：{}", name), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
         }
+        let dots = (0..pages).map(|i| if i == app.launcher_page { "●" } else { "○" }).collect::<Vec<_>>().join(" ");
+        let title = format!(" 应用 · {}/{}  {} ", app.launcher_page + 1, pages, dots);
         let body = Paragraph::new(lines).wrap(Wrap { trim: false })
-            .block(Block::default().borders(Borders::ALL).title(" 应用 · 横向网格（Rust 原型） "));
+            .block(Block::default().borders(Borders::ALL).title(title));
         f.render_widget(body, chunks[1]);
-        let footer = Paragraph::new(format!(" [? 帮助]  [w 工作区/权限]  {}\n ↑↓/j k 选择 · Enter 打开 · r 刷新 · q 退出", app.message)).wrap(Wrap { trim: true })
+        let footer = Paragraph::new(format!(" [? 帮助]  [w 工作区/权限]  {}  ↑↓←→ 选择 · Enter 打开 · PgUp/PgDn 翻页", app.message)).wrap(Wrap { trim: true })
             .block(Block::default().borders(Borders::ALL).title(" 状态 "));
         f.render_widget(footer, chunks[2]);
     }).ok();
@@ -1000,13 +1040,14 @@ fn main() -> io::Result<()> {
             if !done { eprintln!("首次配置未完成"); std::process::exit(1); }
         }
     }
-    println!("\n  LINGOS {}\n  服务：{}\n  操作：方向键 / 鼠标选择 · Enter 打开 · ? 帮助 · q 退出\n", env!("LINGOS_VERSION"), app.api.base);
+    println!("\n  ▣ LINGOS {}\n  服务：{}\n  操作：方向键 / 鼠标选择 · Enter 打开 · ? 帮助 · q 退出\n", env!("LINGOS_VERSION"), app.api.base);
     std::thread::sleep(Duration::from_millis(700));
     enable_raw_mode()?;
     let mut out = io::stdout();
     execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(out))?;
     loop {
+        app.tick = app.tick.wrapping_add(1);
         draw(&mut terminal, &mut app);
         app.poll_ai();
         app.poll_load();
@@ -1061,6 +1102,22 @@ fn main() -> io::Result<()> {
                     KeyCode::Esc | KeyCode::Char('q') => { app.mode = "apps"; app.message.clear(); }
                     KeyCode::Up | KeyCode::Char('k') => app.settings_selected = app.settings_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') => app.settings_selected = (app.settings_selected + 1).min(app.settings_items.len().saturating_sub(1)),
+                    KeyCode::Enter => {
+                        if app.settings_saving { app.message = "保存中，请稍候".into(); continue; }
+                        if let Some((k, v)) = app.settings_items.get(app.settings_selected).cloned() {
+                            let newv = match v.to_lowercase().as_str() {
+                                "1" | "true" | "on" | "yes" => Some("0"),
+                                "0" | "false" | "off" | "no" => Some("1"),
+                                _ => None,
+                            };
+                            if let Some(nv) = newv {
+                                let body = serde_json::json!({ k.clone(): nv });
+                                app.settings_saving = true; app.message = "保存中…".into();
+                                let api = app.api.clone(); let (tx, rx) = mpsc::channel(); app.loads.push(rx);
+                                std::thread::spawn(move || { let result = api.post("/api/settings", body); let _ = tx.send(LoadUpdate::Settings(result, k, v)); });
+                            } else { app.message = "按 e 编辑此值".into(); }
+                        }
+                    }
                     KeyCode::Char('r') => app.load_info("/api/settings", "settings"),
                     KeyCode::Char('e') => {
                         if app.settings_saving { app.message = "保存中，暂不能编辑".into(); continue; }
@@ -1170,6 +1227,17 @@ fn main() -> io::Result<()> {
                 match k.code {
                     KeyCode::Esc => { app.mode = "ai"; }
                     KeyCode::Char('s') => { app.session_searching = true; }
+                    KeyCode::Char('n') => { app.mode = "ai"; app.new_session(); }
+                    KeyCode::Char('r') => {
+                        let f = app.session_filter.to_lowercase();
+                        let shown: Vec<usize> = app.ai_sessions.iter().enumerate().filter(|(_, (_, t))| f.is_empty() || t.to_lowercase().contains(&f)).map(|(i, _)| i).collect();
+                        if let Some(&orig) = shown.get(app.sessions_selected) { app.ai_index = orig; app.ai_title = app.ai_sessions.get(orig).map(|x| x.1.clone()).unwrap_or_default(); app.rename_value = app.ai_title.clone(); app.renaming = true; app.mode = "ai"; }
+                    }
+                    KeyCode::Char('d') => {
+                        let f = app.session_filter.to_lowercase();
+                        let shown: Vec<usize> = app.ai_sessions.iter().enumerate().filter(|(_, (_, t))| f.is_empty() || t.to_lowercase().contains(&f)).map(|(i, _)| i).collect();
+                        if let Some(&orig) = shown.get(app.sessions_selected) { app.ai_index = orig; app.mode = "ai"; app.delete_session(); }
+                    }
                     KeyCode::Up | KeyCode::Char('k') => app.sessions_selected = app.sessions_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') => {
                         let f = app.session_filter.to_lowercase();
@@ -1242,8 +1310,12 @@ fn main() -> io::Result<()> {
             match k.code {
                 KeyCode::Char('q') => break,
                 KeyCode::Char('r') => app.refresh_async(),
-                KeyCode::Down | KeyCode::Char('j') => app.selected = (app.selected + 1).min(app.apps.len().saturating_sub(1)),
-                KeyCode::Up | KeyCode::Char('k') => app.selected = app.selected.saturating_sub(1),
+                KeyCode::Left | KeyCode::Char('h') => { if app.selected % app.cols > 0 { app.selected -= 1; } },
+                KeyCode::Right | KeyCode::Char('l') => { if app.selected + 1 < app.apps.len() && (app.selected + 1) % app.cols != 0 { app.selected += 1; } },
+                KeyCode::Down | KeyCode::Char('j') => { app.selected = (app.selected + app.cols).min(app.apps.len().saturating_sub(1)); }
+                KeyCode::Up | KeyCode::Char('k') => { app.selected = app.selected.saturating_sub(app.cols); }
+                KeyCode::PageDown => { app.selected = (app.selected + app.cols * 4).min(app.apps.len().saturating_sub(1)); }
+                KeyCode::PageUp => { app.selected = app.selected.saturating_sub(app.cols * 4); }
                 KeyCode::Enter => app.open(app.selected),
                 KeyCode::Char('w') => app.load_info("/api/dsh/health", "dsh"),
                 KeyCode::Char('?') | KeyCode::Char('h') => app.mode = "help",
@@ -1288,12 +1360,31 @@ fn main() -> io::Result<()> {
                 } else if app.mode == "apps" && row >= body_y && col >= body_x {
                     let grid_row = (row - body_y) / 2;
                     let grid_col = (col - body_x) / cell;
-                    let idx = grid_row * cols + grid_col;
-                    if idx < app.apps.len() { app.open(idx); }
+                    let rows = ((size.height.saturating_sub(8) / 2).saturating_sub(1)).clamp(2, 4) as usize;
+                    let page_size = cols * rows;
+                    let idx = app.launcher_page * page_size + grid_row * cols + grid_col;
+                    if idx < app.apps.len() { app.selected = idx; app.open(idx); }
                 } else if app.mode == "ai" {
                     let send_left = 1 + (size.width.saturating_sub(2) as usize).saturating_sub(display_width("[发送]"));
-                    if row == size.height.saturating_sub(2) as usize && col >= send_left && !app.ai_input.trim().is_empty() { app.send_ai(); }
+                    if row == size.height.saturating_sub(2) as usize && (1..=8).contains(&col) {
+                        let f = app.session_filter.to_lowercase();
+                        let shown: Vec<usize> = app.ai_sessions.iter().enumerate().filter(|(_, (_, t))| f.is_empty() || t.to_lowercase().contains(&f)).map(|(i, _)| i).collect();
+                        app.sessions_selected = shown.iter().position(|&i| i == app.ai_index).unwrap_or(0);
+                        app.sessions_offset = 0; app.mode = "sessions";
+                    } else if row == size.height.saturating_sub(2) as usize && col >= send_left && !app.ai_input.trim().is_empty() { app.send_ai(); }
                     else { match row { 5 => app.cycle_model(), 6 => app.cycle_thinking(), 7 => app.toggle_tools(), 8 => app.toggle_thinking(), _ => {} } }
+                } else if app.mode == "sessions" && row == footer_row {
+                    if (1..=8).contains(&col) { app.mode = "ai"; app.new_session(); }
+                    else if (10..=18).contains(&col) {
+                        let f = app.session_filter.to_lowercase();
+                        let shown: Vec<usize> = app.ai_sessions.iter().enumerate().filter(|(_, (_, t))| f.is_empty() || t.to_lowercase().contains(&f)).map(|(i, _)| i).collect();
+                        if let Some(&orig) = shown.get(app.sessions_selected) { app.ai_index = orig; app.ai_title = app.ai_sessions.get(orig).map(|x| x.1.clone()).unwrap_or_default(); app.rename_value = app.ai_title.clone(); app.renaming = true; app.mode = "ai"; }
+                    } else if (20..=26).contains(&col) {
+                        let f = app.session_filter.to_lowercase();
+                        let shown: Vec<usize> = app.ai_sessions.iter().enumerate().filter(|(_, (_, t))| f.is_empty() || t.to_lowercase().contains(&f)).map(|(i, _)| i).collect();
+                        if let Some(&orig) = shown.get(app.sessions_selected) { app.ai_index = orig; app.mode = "ai"; app.delete_session(); }
+                    } else if (28..=34).contains(&col) { app.session_searching = true; }
+                    else { app.mode = "ai"; }
                 } else if app.mode == "sessions" && row >= body_y && col >= body_x {
                     let idx = (row - body_y) as usize;
                     let f = app.session_filter.to_lowercase();
