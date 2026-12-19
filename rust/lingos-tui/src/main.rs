@@ -221,11 +221,11 @@ enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String),
 enum ConfigRollback { Model(String), Thinking(String), Tools(bool), ThinkingShow(bool) }
 enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>), Sandbox(Result<serde_json::Value, String>), Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>), SessionDelete(Result<serde_json::Value, String>), SessionRename(Result<serde_json::Value, String>, String), Ai { dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
-struct App { api: Api, mouse_enabled: bool, load_rx: Option<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
+struct App { api: Api, mouse_enabled: bool, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
     ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, mcp_offset: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_offset: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, sessions_offset: usize, session_filter: String, session_searching: bool, ai_scroll: u16, ai_follow: bool, info_scroll: u16, mcp_confirm: Option<bool>, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
 impl App {
-    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, load_rx: None, ai_busy: false, ai_rx: None, ai_pending_text: String::new(), apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
+    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, loads: Vec::new(), ai_busy: false, ai_rx: None, ai_pending_text: String::new(), ai_turn_session: String::new(), apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
         mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, mcp_offset: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_offset: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, sessions_offset: 0, session_filter: String::new(), session_searching: false, ai_scroll: 0, ai_follow: true, info_scroll: 0, mcp_confirm: None, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
@@ -233,6 +233,7 @@ impl App {
         self.message = format!("{} · {}", self.api.health(), auth);
     }
     fn load_ai(&mut self) {
+        self.ai_busy = false; self.ai_rx = None; self.ai_pending_text.clear(); self.ai_turn_session.clear();
         self.mode = "ai";
         self.message = "加载中…".into();
         self.ai_history.clear();
@@ -242,7 +243,7 @@ impl App {
         let api = self.api.clone();
         let index = self.ai_index;
         let (tx, rx) = mpsc::channel();
-        self.load_rx = Some(rx);
+        self.loads.push(rx);
         std::thread::spawn(move || {
             let dsh = api.get("/api/dsh/health").ok();
             let settings = api.get("/api/settings").ok();
@@ -300,7 +301,7 @@ impl App {
         } else if !self.ai_session.is_empty() {
             self.message = "会话加载失败".into();
         }
-        if !self.ai_session.is_empty() && self.ai_history.is_empty() && self.message == "加载中…" { self.message.clear(); }
+        if self.message == "加载中…" { self.message.clear(); }
     }
     fn delete_session(&mut self) {
         if !self.confirm_delete {
@@ -310,11 +311,12 @@ impl App {
         }
         self.confirm_delete = false;
         if self.ai_session.is_empty() { self.message = "没有可删除的会话".into(); return; }
+        self.ai_busy = false; self.ai_rx = None; self.ai_pending_text.clear(); self.ai_turn_session.clear();
         let api = self.api.clone();
         let sid = self.ai_session.clone();
         self.message = "删除会话中…".into();
         let (tx, rx) = mpsc::channel();
-        self.load_rx = Some(rx);
+        self.loads.push(rx);
         std::thread::spawn(move || {
             let result = api.delete(&format!("/api/ai/sessions/{}", sid));
             let _ = tx.send(LoadUpdate::SessionDelete(result));
@@ -323,7 +325,7 @@ impl App {
     fn save_config_async(&mut self, body: serde_json::Value, success: String, rollback: ConfigRollback) {
         let api = self.api.clone();
         let (tx, rx) = mpsc::channel();
-        self.load_rx = Some(rx);
+        self.loads.push(rx);
         self.message = "保存配置中…".into();
         std::thread::spawn(move || {
             let result = api.post("/api/settings", body);
@@ -353,10 +355,11 @@ impl App {
         self.save_config_async(serde_json::json!({"ai_thinking_mode": self.ai_thinking}), format!("思考强度：{}", self.ai_thinking), ConfigRollback::Thinking(old));
     }
     fn new_session(&mut self) {
+        self.ai_busy = false; self.ai_rx = None; self.ai_pending_text.clear(); self.ai_turn_session.clear();
         let api = self.api.clone();
         self.message = "新建会话中…".into();
         let (tx, rx) = mpsc::channel();
-        self.load_rx = Some(rx);
+        self.loads.push(rx);
         std::thread::spawn(move || {
             let result = api.post("/api/ai/sessions", serde_json::json!({"title": "Rust 新会话"}));
             let _ = tx.send(LoadUpdate::SessionNew(result));
@@ -373,7 +376,7 @@ impl App {
         self.message = "加载中…".into();
         let api = self.api.clone();
         let (tx, rx) = mpsc::channel();
-        self.load_rx = Some(rx);
+        self.loads.push(rx);
         std::thread::spawn(move || {
             let result = api.get("/api/mcp/pending");
             let _ = tx.send(LoadUpdate::Mcp(result));
@@ -398,7 +401,7 @@ impl App {
         let api = self.api.clone();
         let root = self.mcp_root_key.clone();
         let (tx, rx) = mpsc::channel();
-        self.load_rx = Some(rx);
+        self.loads.push(rx);
         self.message = "提交审批…".into();
         self.mcp_confirm = None;
         std::thread::spawn(move || {
@@ -409,24 +412,33 @@ impl App {
     fn load_info(&mut self, path: &str, mode: &'static str) {
         self.info = vec!["加载中…".to_string()];
         self.info_scroll = 0;
-        if mode == "settings" { self.settings_items.clear(); self.settings_selected = 0; self.settings_offset = 0; }
+        if mode == "settings" { self.settings_items.clear(); self.settings_selected = 0; self.settings_offset = 0; self.settings_editing = false; self.settings_edit_value.clear(); }
         self.mode = mode;
         let api = self.api.clone();
         let path_owned = path.to_string();
         let (tx, rx) = mpsc::channel();
-        self.load_rx = Some(rx);
+        self.loads.push(rx);
         std::thread::spawn(move || {
             let result = api.get(&path_owned);
             let _ = tx.send(LoadUpdate::Info { mode, result });
         });
     }
     fn poll_load(&mut self) {
-        let mut update = None;
-        if let Some(rx) = &self.load_rx {
-            if let Ok(u) = rx.try_recv() { update = Some(u); }
+        let mut updates = Vec::new();
+        let mut keep = Vec::new();
+        for rx in self.loads.drain(..) {
+            loop {
+                match rx.try_recv() {
+                    Ok(u) => updates.push(u),
+                    Err(mpsc::TryRecvError::Empty) => { keep.push(rx); break; }
+                    Err(mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
         }
-        let Some(update) = update else { return; };
-        self.load_rx = None;
+        self.loads = keep;
+        for update in updates { self.handle_load_update(update); }
+    }
+    fn handle_load_update(&mut self, update: LoadUpdate) {
         let (mode, result) = match update {
             LoadUpdate::Settings(result) => {
                 if self.mode != "settings" { return; }
@@ -452,6 +464,7 @@ impl App {
                         self.ai_session = v.get("session_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
                         self.ai_title = "Rust 新会话".into();
                         self.ai_history.clear(); self.ai_events.clear(); self.ai_index = 0; self.ai_scroll = 0; self.ai_follow = true;
+                        self.ai_sessions.insert(0, (self.ai_session.clone(), "Rust 新会话".into()));
                         self.message = "已新建会话".into();
                     }
                     Err(e) => self.message = format!("新建会话失败：{e}"),
@@ -459,7 +472,13 @@ impl App {
                 return;
             }
             LoadUpdate::SessionDelete(result) => {
-                match result { Ok(_) => { self.ai_index = 0; self.message = "会话已删除".into(); self.load_ai(); }, Err(e) => self.message = format!("删除失败：{e}") }
+                match result {
+                    Ok(_) => {
+                        if self.mode == "ai" { self.ai_index = 0; self.message = "会话已删除".into(); self.load_ai(); }
+                        else { self.ai_sessions.clear(); self.message = "会话已删除（当前不在 AI 页面）".into(); }
+                    }
+                    Err(e) => self.message = format!("删除失败：{e}"),
+                }
                 return;
             }
             LoadUpdate::SessionRename(result, title) => {
@@ -541,14 +560,23 @@ impl App {
         }
         for u in updates {
             match u {
-                AiUpdate::Progress(p) => self.ai_events = p,
-                AiUpdate::Session(sid) => self.ai_session = sid,
+                AiUpdate::Session(sid) => {
+                    if self.ai_turn_session.is_empty() || self.ai_turn_session == self.ai_session {
+                        self.ai_session = sid.clone();
+                        if self.ai_turn_session.is_empty() { self.ai_turn_session = sid; }
+                    }
+                }
+                AiUpdate::Progress(p) => {
+                    if self.ai_turn_session == self.ai_session { self.ai_events = p; }
+                }
                 AiUpdate::Done(reply) => {
+                    if self.ai_turn_session != self.ai_session { continue; }
                     let text = std::mem::take(&mut self.ai_pending_text);
                     self.ai_history.push((text, reply));
-                    self.ai_busy = false; self.ai_rx = None; self.message = "AI 完成".into();
+                    self.ai_busy = false; self.ai_rx = None; self.ai_turn_session.clear(); self.message = "AI 完成".into();
                 }
                 AiUpdate::Error(e) => {
+                    if self.ai_turn_session != self.ai_session { continue; }
                     self.ai_busy = false; self.ai_rx = None; self.message = e;
                     if self.ai_input.is_empty() { self.ai_input = std::mem::take(&mut self.ai_pending_text); }
                 }
@@ -560,6 +588,7 @@ impl App {
         if text.is_empty() || self.ai_busy { return; }
         self.ai_input.clear();
         self.ai_pending_text = text.clone();
+        self.ai_turn_session = self.ai_session.clone();
         self.ai_busy = true;
         self.ai_events.clear();
         self.ai_scroll = 0;
@@ -957,7 +986,7 @@ fn main() -> io::Result<()> {
                             app.message = "保存中…".into();
                             let api = app.api.clone();
                             let (tx, rx) = mpsc::channel();
-                            app.load_rx = Some(rx);
+                            app.loads.push(rx);
                             std::thread::spawn(move || {
                                 let result = api.post("/api/settings", body);
                                 let _ = tx.send(LoadUpdate::Settings(result));
@@ -997,7 +1026,7 @@ fn main() -> io::Result<()> {
                             let api = app.api.clone();
                             let mode = app.dsh_mode.clone();
                             let (tx, rx) = mpsc::channel();
-                            app.load_rx = Some(rx);
+                            app.loads.push(rx);
                             std::thread::spawn(move || {
                                 let result = api.post("/api/dsh/sandbox", serde_json::json!({"mode": mode, "workspace": ws}));
                                 let _ = tx.send(LoadUpdate::Sandbox(result));
@@ -1016,7 +1045,7 @@ fn main() -> io::Result<()> {
                     let m = mode.to_string();
                     app.message = "切换权限中…".into();
                     let (tx, rx) = mpsc::channel();
-                    app.load_rx = Some(rx);
+                    app.loads.push(rx);
                     std::thread::spawn(move || {
                         let result = api.post("/api/dsh/sandbox", serde_json::json!({"mode": m}));
                         let _ = tx.send(LoadUpdate::Sandbox(result));
@@ -1104,7 +1133,7 @@ fn main() -> io::Result<()> {
                             app.renaming = false;
                             app.message = "重命名中…".into();
                             let (tx, rx) = mpsc::channel();
-                            app.load_rx = Some(rx);
+                            app.loads.push(rx);
                             std::thread::spawn(move || {
                                 let result = api.post(&format!("/api/ai/sessions/{}/rename", sid), body);
                                 let _ = tx.send(LoadUpdate::SessionRename(result, title));
