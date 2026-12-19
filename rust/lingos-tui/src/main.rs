@@ -813,7 +813,7 @@ fn main() -> io::Result<()> {
                     let idx = grid_row * cols + grid_col;
                     if idx < app.apps.len() { app.open(idx); }
                 } else if app.mode == "ai" {
-                    if row == size.height.saturating_sub(2) && !app.ai_input.trim().is_empty() { app.send_ai(); }
+                    if row == size.height.saturating_sub(2) as usize && !app.ai_input.trim().is_empty() { app.send_ai(); }
                     else { match row { 5 => app.cycle_model(), 6 => app.cycle_thinking(), 7 => app.toggle_tools(), 8 => app.toggle_thinking(), _ => {} } }
                 } else if app.mode == "sessions" && row >= body_y && col >= body_x {
                     let idx = (row - body_y) as usize;
