@@ -58,6 +58,20 @@ class LingosCliTest(unittest.TestCase):
         self.assertEqual(saved["mode"], "background")
         self.assertTrue(saved["persist"])
 
+    def test_dsh_entries_are_default_closed(self):
+        p = self.run_cli("dsh-web")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("默认关闭", p.stderr)
+        p = self.run_cli("dsh-plugin", "add", "evil")
+        self.assertNotEqual(p.returncode, 0)
+
+    def test_dsh_plugin_allowlist_rejects_unknown(self):
+        p = self.run_cli("dsh-plugin", "add", "evil", env={
+            "LINGOS_ENABLE_DSH_PLUGINS": "1", "LINGOS_DSH_PLUGIN_ALLOWLIST": "allowed",
+        })
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("白名单", p.stderr)
+
     def test_env_invalid_is_not_silently_defaulted(self):
         p = self.run_cli("startup", "resolve", env={"LINGOS_START_MODE": "bogus"})
         self.assertEqual(p.returncode, 2)
