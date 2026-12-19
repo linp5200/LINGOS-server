@@ -218,7 +218,7 @@ impl Api {
 }
 
 enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String), Error(String) }
-enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), McpAction(Result<serde_json::Value, String>, bool), Ai { dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
+enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>), Sandbox(Result<serde_json::Value, String>), Ai { dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
 struct App { api: Api, mouse_enabled: bool, load_rx: Option<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
@@ -427,6 +427,16 @@ impl App {
         let Some(update) = update else { return; };
         self.load_rx = None;
         let (mode, result) = match update {
+            LoadUpdate::Settings(result) => {
+                if self.mode != "settings" { return; }
+                match result { Ok(_) => { self.message = "设置已保存".into(); self.load_info("/api/settings", "settings"); }, Err(e) => self.message = format!("保存失败：{e}") }
+                return;
+            }
+            LoadUpdate::Sandbox(result) => {
+                if self.mode != "dsh" { return; }
+                match result { Ok(_) => { self.message = "权限/工作区已更新".into(); self.load_info("/api/dsh/health", "dsh"); }, Err(e) => self.message = format!("权限切换失败：{e}") }
+                return;
+            }
             LoadUpdate::McpAction(result, approve) => {
                 if self.mode != "mcp" { return; }
                 match result {
@@ -907,10 +917,15 @@ fn main() -> io::Result<()> {
                                 continue;
                             }
                             let body = serde_json::json!({ key: value });
-                            match app.api.post("/api/settings", body) {
-                                Ok(_) => { app.settings_editing = false; app.load_info("/api/settings", "settings"); app.message = "设置已保存".into(); }
-                                Err(e) => { app.message = format!("保存失败：{e}"); }
-                            }
+                            app.settings_editing = false;
+                            app.message = "保存中…".into();
+                            let api = app.api.clone();
+                            let (tx, rx) = mpsc::channel();
+                            app.load_rx = Some(rx);
+                            std::thread::spawn(move || {
+                                let result = api.post("/api/settings", body);
+                                let _ = tx.send(LoadUpdate::Settings(result));
+                            });
                         }
                         KeyCode::Backspace => { app.settings_edit_value.pop(); }
                         KeyCode::Char(c) => app.settings_edit_value.push(c),
@@ -941,10 +956,16 @@ fn main() -> io::Result<()> {
                         KeyCode::Esc => { app.workspace_editing = false; }
                         KeyCode::Enter => {
                             let ws = app.workspace_value.clone();
-                            match app.api.post("/api/dsh/sandbox", serde_json::json!({"mode": app.dsh_mode, "workspace": ws})) {
-                                Ok(_) => { app.workspace_editing = false; app.load_info("/api/dsh/health", "dsh"); app.message = "工作区已保存".into(); }
-                                Err(e) => app.message = format!("工作区保存失败：{e}"),
-                            }
+                            app.workspace_editing = false;
+                            app.message = "保存工作区中…".into();
+                            let api = app.api.clone();
+                            let mode = app.dsh_mode.clone();
+                            let (tx, rx) = mpsc::channel();
+                            app.load_rx = Some(rx);
+                            std::thread::spawn(move || {
+                                let result = api.post("/api/dsh/sandbox", serde_json::json!({"mode": mode, "workspace": ws}));
+                                let _ = tx.send(LoadUpdate::Sandbox(result));
+                            });
                         }
                         KeyCode::Backspace => { app.workspace_value.pop(); }
                         KeyCode::Char(c) => app.workspace_value.push(c),
@@ -955,10 +976,15 @@ fn main() -> io::Result<()> {
                 if matches!(k.code, KeyCode::Esc | KeyCode::Char('q')) { app.mode = "apps"; app.message.clear(); continue; }
                 let mode = match k.code { KeyCode::Char('1') => "read-only", KeyCode::Char('2') => "workspace-write", KeyCode::Char('3') => "danger-full-access", _ => "" };
                 if !mode.is_empty() {
-                    match app.api.post("/api/dsh/sandbox", serde_json::json!({"mode": mode})) {
-                        Ok(_) => { app.load_info("/api/dsh/health", "dsh"); app.message = format!("权限已切换：{mode}"); }
-                        Err(e) => app.message = format!("权限切换失败：{e}"),
-                    }
+                    let api = app.api.clone();
+                    let m = mode.to_string();
+                    app.message = "切换权限中…".into();
+                    let (tx, rx) = mpsc::channel();
+                    app.load_rx = Some(rx);
+                    std::thread::spawn(move || {
+                        let result = api.post("/api/dsh/sandbox", serde_json::json!({"mode": m}));
+                        let _ = tx.send(LoadUpdate::Sandbox(result));
+                    });
                 } else if k.code == KeyCode::Char('w') {
                     app.workspace_value = app.dsh_workspace.clone(); app.workspace_editing = true;
                 }
