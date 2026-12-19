@@ -447,7 +447,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((app.ai_scroll, 0)).block(Block::default().borders(Borders::ALL).title(" AI 对话 · Rust 原型 "));
             f.render_widget(body, chunks[1]);
             let input = Paragraph::new(format!("› {}", app.ai_input)).wrap(Wrap { trim: false })
-                .block(Block::default().borders(Borders::ALL).title(" 输入 · Enter 发送 · Esc 返回 "));
+                .block(Block::default().borders(Borders::ALL).title(" 输入 · Enter 发送 · 点击输入行发送 · Esc 返回 "));
             f.render_widget(input, chunks[2]);
             return;
         }
@@ -813,7 +813,8 @@ fn main() -> io::Result<()> {
                     let idx = grid_row * cols + grid_col;
                     if idx < app.apps.len() { app.open(idx); }
                 } else if app.mode == "ai" {
-                    match row { 5 => app.cycle_model(), 6 => app.cycle_thinking(), 7 => app.toggle_tools(), 8 => app.toggle_thinking(), _ => {} }
+                    if row == size.height.saturating_sub(2) && !app.ai_input.trim().is_empty() { app.send_ai(); }
+                    else { match row { 5 => app.cycle_model(), 6 => app.cycle_thinking(), 7 => app.toggle_tools(), 8 => app.toggle_thinking(), _ => {} } }
                 } else if app.mode == "sessions" && row >= body_y && col >= body_x {
                     let idx = (row - body_y) as usize;
                     if idx < app.ai_sessions.len() { app.sessions_selected = idx; app.ai_index = idx; app.mode = "ai"; app.load_ai(); }
