@@ -10,9 +10,12 @@ name: build-bundle
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref_type }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
