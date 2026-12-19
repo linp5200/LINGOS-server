@@ -451,7 +451,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 if let Some(p) = m.get("payload") { lines.push(Line::styled(format!("   {p}"), Style::default().fg(Color::DarkGray))); }
             }
             if lines.is_empty() { lines.push(Line::raw("没有待处理请求")); }
-            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" MCP 待审批 · a 批准 · x 拒绝 · k 输入 root key · Esc 返回 "));
+            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" MCP 待审批 · a 批准 · x 拒绝 · g 输入 root key · Esc 返回 "));
             f.render_widget(body, chunks[1]);
             let footer = Paragraph::new("a 批准（camera_delete 需 root key） · x 拒绝 · ↑↓ 选择 · Esc 返回").block(Block::default().borders(Borders::ALL));
             f.render_widget(footer, chunks[2]);
@@ -646,7 +646,7 @@ fn main() -> io::Result<()> {
                     KeyCode::Down | KeyCode::Char('j') => app.mcp_selected = (app.mcp_selected + 1).min(app.mcp_pending.len().saturating_sub(1)),
                     KeyCode::Char('a') => app.mcp_decide(true),
                     KeyCode::Char('x') => app.mcp_decide(false),
-                    KeyCode::Char('k') => { app.mcp_editing = true; app.message = "输入 root key 后按 Enter".into(); }
+                    KeyCode::Char('g') => { app.mcp_editing = true; app.message = "输入 root key 后按 Enter".into(); }
                     _ => {}
                 }
                 continue;
