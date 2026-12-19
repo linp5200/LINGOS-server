@@ -17,6 +17,16 @@ use crossterm::{
 fn session_file() -> String {
     std::env::var("LINGOS_TUI_SESSION_FILE").unwrap_or_else(|_| "/LINGOS/state/tui_session.json".into())
 }
+fn setting_label(key: &str) -> &'static str {
+    match key {
+        "language" => "语言", "display_name" => "设备/家庭名称", "weather_city" => "天气城市",
+        "ai_model" => "AI 模型", "ai_thinking_mode" => "思考强度", "ai_show_tools" => "显示工具卡",
+        "ai_show_thinking" => "显示思考链", "ha_url" => "Home Assistant 地址", "ha_token" => "HA 令牌",
+        "notify_webhook" => "通知 Webhook", "notify_email_to" => "通知邮箱", "smtp_host" => "SMTP 主机",
+        "recording_keep_days" => "录像保留天数", "mqtt_host" => "MQTT 主机", "mqtt_user" => "MQTT 用户",
+        "sms_provider" => "短信服务商", "sms_url" => "短信 URL", _ => key,
+    }
+}
 fn tool_group(name: &str) -> &'static str {
     let n = name.to_lowercase();
     if n.contains("camera") || n.contains("look") || n.contains("alert") { "视觉" }
@@ -462,7 +472,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             for (i, (k, v)) in app.settings_items.iter().enumerate() {
                 let mark = if i == app.settings_selected { "▍" } else { " " };
                 let shown = if k.contains("token") || k.contains("pass") || k.contains("secret") || k.contains("key") { "***".to_string() } else { v.chars().take(80).collect() };
-                lines.push(Line::styled(format!("{mark}{k} = {shown}"), if i == app.settings_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
+                lines.push(Line::styled(format!("{mark}{} [{k}] = {shown}", setting_label(k)), if i == app.settings_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
             }
             if app.settings_editing {
                 let key = app.settings_items.get(app.settings_selected).map(|x| x.0.as_str()).unwrap_or("");
