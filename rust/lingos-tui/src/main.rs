@@ -659,7 +659,7 @@ fn main() -> io::Result<()> {
                     }
                     continue;
                 }
-                if k.code == KeyCode::Esc { app.mode = "apps"; app.message.clear(); continue; }
+                if matches!(k.code, KeyCode::Esc | KeyCode::Char('q')) { app.mode = "apps"; app.message.clear(); continue; }
                 let mode = match k.code { KeyCode::Char('1') => "read-only", KeyCode::Char('2') => "workspace-write", KeyCode::Char('3') => "danger-full-access", _ => "" };
                 if !mode.is_empty() {
                     match app.api.post("/api/dsh/sandbox", serde_json::json!({"mode": mode})) {
