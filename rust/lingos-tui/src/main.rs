@@ -218,7 +218,8 @@ impl Api {
 }
 
 enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String), Error(String) }
-enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>), Sandbox(Result<serde_json::Value, String>), Ai { dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
+enum ConfigRollback { Model(String), Thinking(String), Tools(bool), ThinkingShow(bool) }
+enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>), Sandbox(Result<serde_json::Value, String>), Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, Ai { dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
 struct App { api: Api, mouse_enabled: bool, load_rx: Option<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
@@ -314,39 +315,37 @@ impl App {
             Err(e) => self.message = format!("删除失败：{e}"),
         }
     }
+    fn save_config_async(&mut self, body: serde_json::Value, success: String, rollback: ConfigRollback) {
+        let api = self.api.clone();
+        let (tx, rx) = mpsc::channel();
+        self.load_rx = Some(rx);
+        self.message = "保存配置中…".into();
+        std::thread::spawn(move || {
+            let result = api.post("/api/settings", body);
+            let _ = tx.send(LoadUpdate::Config { result, success, rollback });
+        });
+    }
     fn toggle_tools(&mut self) {
         let old = self.ai_show_tools;
         self.ai_show_tools = !old;
-        match self.api.post("/api/settings", serde_json::json!({"ai_show_tools": if self.ai_show_tools { "1" } else { "0" }})) {
-            Ok(_) => self.message = format!("工具显示：{}", if self.ai_show_tools { "开" } else { "关" }),
-            Err(e) => { self.ai_show_tools = old; self.message = format!("保存失败：{e}"); }
-        }
+        self.save_config_async(serde_json::json!({"ai_show_tools": if self.ai_show_tools { "1" } else { "0" }}), format!("工具显示：{}", if self.ai_show_tools { "开" } else { "关" }), ConfigRollback::Tools(old));
     }
     fn toggle_thinking(&mut self) {
         let old = self.ai_show_thinking;
         self.ai_show_thinking = !old;
-        match self.api.post("/api/settings", serde_json::json!({"ai_show_thinking": if self.ai_show_thinking { "1" } else { "0" }})) {
-            Ok(_) => self.message = format!("思考链显示：{}", if self.ai_show_thinking { "开" } else { "关" }),
-            Err(e) => { self.ai_show_thinking = old; self.message = format!("保存失败：{e}"); }
-        }
+        self.save_config_async(serde_json::json!({"ai_show_thinking": if self.ai_show_thinking { "1" } else { "0" }}), format!("思考链显示：{}", if self.ai_show_thinking { "开" } else { "关" }), ConfigRollback::ThinkingShow(old));
     }
     fn cycle_model(&mut self) {
         let old = self.ai_model.clone();
         self.ai_model = if self.ai_model == "deepseek-v4-flash" { "deepseek-v4-pro".into() } else { "deepseek-v4-flash".into() };
-        match self.api.post("/api/settings", serde_json::json!({"ai_model": self.ai_model})) {
-            Ok(_) => self.message = format!("模型：{}", self.ai_model),
-            Err(e) => { self.ai_model = old; self.message = format!("模型保存失败：{e}"); }
-        }
+        self.save_config_async(serde_json::json!({"ai_model": self.ai_model}), format!("模型：{}", self.ai_model), ConfigRollback::Model(old));
     }
     fn cycle_thinking(&mut self) {
         let modes = ["auto", "off", "low", "high"];
         let old = self.ai_thinking.clone();
         let i = modes.iter().position(|m| *m == self.ai_thinking).unwrap_or(0);
         self.ai_thinking = modes[(i + 1) % modes.len()].to_string();
-        match self.api.post("/api/settings", serde_json::json!({"ai_thinking_mode": self.ai_thinking})) {
-            Ok(_) => self.message = format!("思考强度：{}", self.ai_thinking),
-            Err(e) => { self.ai_thinking = old; self.message = format!("思考强度保存失败：{e}"); }
-        }
+        self.save_config_async(serde_json::json!({"ai_thinking_mode": self.ai_thinking}), format!("思考强度：{}", self.ai_thinking), ConfigRollback::Thinking(old));
     }
     fn new_session(&mut self) {
         match self.api.post("/api/ai/sessions", serde_json::json!({"title": "Rust 新会话"})) {
@@ -442,6 +441,21 @@ impl App {
                 match result {
                     Ok(_) => { self.mcp_root_key.clear(); self.mcp_editing = false; self.message = if approve { "MCP 已批准".into() } else { "MCP 已拒绝".into() }; self.load_mcp(); }
                     Err(e) => self.message = format!("MCP 操作失败：{e}"),
+                }
+                return;
+            }
+            LoadUpdate::Config { result, success, rollback } => {
+                match result {
+                    Ok(_) => self.message = success,
+                    Err(e) => {
+                        match rollback {
+                            ConfigRollback::Model(v) => self.ai_model = v,
+                            ConfigRollback::Thinking(v) => self.ai_thinking = v,
+                            ConfigRollback::Tools(v) => self.ai_show_tools = v,
+                            ConfigRollback::ThinkingShow(v) => self.ai_show_thinking = v,
+                        }
+                        self.message = format!("保存失败：{e}");
+                    }
                 }
                 return;
             }
