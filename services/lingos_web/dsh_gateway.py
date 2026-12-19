@@ -212,7 +212,7 @@ class DshGateway:
         }
 
     def chat(self, text: str, session_id: str, on_progress=None, reasoning_effort=None,
-             fresh: bool = False, model: str = "") -> dict:
+             fresh: bool = False, model: str = "", permission: str = "", workspace: str = "") -> dict:
         text = str(text or "").strip()
         if not text:
             return {"ok": False, "code": "BAD_REQUEST", "message": "empty text"}
@@ -223,6 +223,19 @@ class DshGateway:
         # creating the session and registering it active.  A concurrent request
         # can therefore never slip between the active check and close().
         with self._lock:
+            if permission:
+                if permission not in ("read-only", "workspace-write", "danger-full-access"):
+                    return {"ok": False, "code": "BAD_REQUEST", "message": "invalid permission"}
+                current_mode = os.environ.get("LINGOS_DSH_SANDBOX_MODE", "danger-full-access")
+                current_ws = os.environ.get("LINGOS_DSH_WORKSPACE", str(self.root))
+                if permission != current_mode or (workspace and workspace != current_ws):
+                    if self._active_sessions:
+                        return {"ok": False, "code": "DSH_BUSY", "message": "another chat is using DSH; retry", "retryable": True}
+                    if not self.set_sandbox(permission, workspace):
+                        return {"ok": False, "code": "BAD_REQUEST", "message": "invalid workspace"}
+                    self._requested_sessions.clear()
+                    self._fail_until = 0.0
+                    self._last_error = ""
             changed = wanted != self.reasoning_effort or wanted_model != self.model
             if changed:
                 # DSH fixes effort/model per runtime. Never tear down a runtime

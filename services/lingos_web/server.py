@@ -3559,6 +3559,8 @@ class Handler(BaseHTTPRequestHandler):
             mode = str(self.store.setting_get("ai_thinking_mode", "auto") or "auto")
             thinking = classify_thinking(text) if mode == "auto" else (mode if mode in ("off", "low", "high") else "off")
             ai_model = str(self.store.setting_get("ai_model", "") or "").strip()
+            permission = str(body.get("permission") or "").strip()
+            workspace = str(body.get("workspace") or "").strip()
             user_key = str(_cu["username"] or "admin")
             uid = int(_cu["id"])
             app_session_id = str(body.get("session_id") or "").strip()
@@ -3612,7 +3614,8 @@ class Handler(BaseHTTPRequestHandler):
                                                  channel=input_mode, surface=surface,
                                                  on_progress=on_progress,
                                                  reasoning_effort=thinking,
-                                                 context=context, fresh=fresh, model=ai_model)
+                                                 context=context, fresh=fresh, model=ai_model,
+                                                 permission=permission, workspace=workspace)
                             if out.get("ok"):
                                 out["display"] = {"markdown": out.get("reply", "")}
                                 out["speech"] = self._speech_text(out.get("reply", ""), speech_limit)
@@ -3638,7 +3641,8 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 res = self._dsh_chat(gw, text, "dsh:%d:%s" % (uid, app_session_id),
                                      channel=input_mode, surface=surface,
-                                     reasoning_effort=thinking, context=context, fresh=fresh, model=ai_model)
+                                     reasoning_effort=thinking, context=context, fresh=fresh, model=ai_model,
+                                     permission=permission, workspace=workspace)
                 if not res.get("ok"):
                     self._json(503, {"error": "ai_unavailable", "code": res.get("code"), "detail": res.get("message", ""), "retryable": bool(res.get("retryable"))})
                     return
@@ -4741,7 +4745,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dsh_chat(self, gw, text: str, session_id: str, channel: str = "text",
                   surface: str = "api", on_progress=None, reasoning_effort=None,
-                  context: str = "", fresh: bool = False, model: str = "") -> dict:
+                  context: str = "", fresh: bool = False, model: str = "",
+                  permission: str = "", workspace: str = "") -> dict:
         """Send only the channel tag + user text; base persona is the DSH system prompt.
 
         DshGateway owns the DSH session identity; never create dsh:admin:r<timestamp>
@@ -4761,6 +4766,10 @@ class Handler(BaseHTTPRequestHandler):
             kwargs["fresh"] = True
         if model and "model" in params:
             kwargs["model"] = model
+        if permission and "permission" in params:
+            kwargs["permission"] = permission
+        if workspace and "workspace" in params:
+            kwargs["workspace"] = workspace
         return gw.chat(prompt, session_id=session_id, **kwargs)
 
     def _speech_text(self, text: str, max_chars: int = 240) -> dict:
