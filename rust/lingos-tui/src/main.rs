@@ -503,7 +503,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             if lines.is_empty() { lines.push(Line::raw("没有待处理请求")); }
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" MCP 待审批 · a 批准 · x 拒绝 · g 输入 root key · Esc 返回 "));
             f.render_widget(body, chunks[1]);
-            let footer = Paragraph::new("a 批准（camera_delete 需 root key） · x 拒绝 · ↑↓ 选择 · Esc 返回").block(Block::default().borders(Borders::ALL));
+            let footer = Paragraph::new(" [批准 a]  [拒绝 x]   ↑↓ 选择 · Esc 返回").block(Block::default().borders(Borders::ALL));
             f.render_widget(footer, chunks[2]);
             return;
         }
@@ -793,12 +793,16 @@ fn main() -> io::Result<()> {
             if let MouseEventKind::Down(MouseButton::Left) = m.kind {
                 let size = terminal.size().unwrap_or_default();
                 let cols = if size.width >= 72 { 3 } else { 2 } as usize;
+                let footer_row = size.height.saturating_sub(2) as usize;
                 let body_x = 1usize;
                 let body_y = 4usize; // header 3 + content border 1
                 let cell = ((size.width.saturating_sub(2)) / cols as u16).max(8) as usize;
                 let row = m.row as usize;
                 let col = m.column as usize;
-                if row <= 2 && col <= 12 {
+                if app.mode == "mcp" && row == footer_row {
+                    if (1..=8).contains(&col) { app.mcp_decide(true); }
+                    else if (11..=18).contains(&col) { app.mcp_decide(false); }
+                } else if row <= 2 && col <= 12 {
                     app.load_info("/api/dsh/health", "dsh");
                 } else if app.mode == "apps" && row >= body_y && col >= body_x {
                     let grid_row = (row - body_y) / 2;
@@ -812,7 +816,15 @@ fn main() -> io::Result<()> {
                     if idx < app.ai_sessions.len() { app.sessions_selected = idx; app.ai_index = idx; app.mode = "ai"; app.load_ai(); }
                 } else if app.mode == "settings" && row >= body_y && col >= body_x {
                     let idx = (row - body_y) as usize;
-                    if idx < app.settings_items.len() { app.settings_selected = idx; }
+                    if idx < app.settings_items.len() {
+                        if app.settings_selected == idx {
+                            if let Some((k, v)) = app.settings_items.get(idx) {
+                                let secret = k.contains("token") || k.contains("pass") || k.contains("secret") || k.contains("key");
+                                app.settings_edit_value = if secret { String::new() } else { v.clone() };
+                                app.settings_editing = true;
+                            }
+                        } else { app.settings_selected = idx; }
+                    }
                 } else if app.mode == "mcp" && row >= body_y && col >= body_x {
                     let mut yy = body_y;
                     for (i, m) in app.mcp_pending.iter().enumerate() {
