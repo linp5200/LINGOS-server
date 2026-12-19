@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -38,6 +39,17 @@ class FakeHarness:
 
 
 class DshGatewayTest(unittest.TestCase):
+    def test_sandbox_policy_persists_across_gateway_instances(self):
+        with tempfile.TemporaryDirectory() as d:
+            with patch.dict(os.environ, {"LINGOS_DSH_SANDBOX_MODE": "danger-full-access", "LINGOS_DSH_WORKSPACE": "/"}, clear=False):
+                g = DshGateway(Path(d))
+                self.assertTrue(g.set_sandbox("read-only", "/tmp/ws"))
+                self.assertEqual(json.loads((Path(d) / "state" / "dsh_sandbox.json").read_text())["mode"], "read-only")
+            with patch.dict(os.environ, {"LINGOS_DSH_SANDBOX_MODE": "", "LINGOS_DSH_WORKSPACE": ""}, clear=False):
+                g2 = DshGateway(Path(d))
+                self.assertEqual(g2.health()["sandbox_mode"], "read-only")
+                self.assertEqual(g2.health()["workspace"], "/tmp/ws")
+
     def test_enabled_by_default(self):
         with patch.dict(os.environ, {"LINGOS_DSH_ENABLED": "0"}, clear=False):
             g = DshGateway(Path("/tmp"))
