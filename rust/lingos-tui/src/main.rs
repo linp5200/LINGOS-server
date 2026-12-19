@@ -217,7 +217,7 @@ impl Api {
     }
 }
 
-enum AiUpdate { Progress(Vec<serde_json::Value>), Done(String), Error(String) }
+enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String), Error(String) }
 enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), Ai { dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
 struct App { api: Api, mouse_enabled: bool, load_rx: Option<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
@@ -482,53 +482,64 @@ impl App {
         for u in updates {
             match u {
                 AiUpdate::Progress(p) => self.ai_events = p,
+                AiUpdate::Session(sid) => self.ai_session = sid,
                 AiUpdate::Done(reply) => {
                     let text = std::mem::take(&mut self.ai_pending_text);
                     self.ai_history.push((text, reply));
                     self.ai_busy = false; self.ai_rx = None; self.message = "AI 完成".into();
                 }
-                AiUpdate::Error(e) => { self.ai_busy = false; self.ai_rx = None; self.message = e; }
+                AiUpdate::Error(e) => {
+                    self.ai_busy = false; self.ai_rx = None; self.message = e;
+                    if self.ai_input.is_empty() { self.ai_input = std::mem::take(&mut self.ai_pending_text); }
+                }
             }
         }
     }
     fn send_ai(&mut self) {
         let text = self.ai_input.trim().to_string();
         if text.is_empty() || self.ai_busy { return; }
-        let mut body = serde_json::json!({"text": text, "session_id": self.ai_session, "async": true});
-        if !self.dsh_mode.is_empty() { body["permission"] = serde_json::Value::String(self.dsh_mode.clone()); }
-        if !self.dsh_workspace.is_empty() { body["workspace"] = serde_json::Value::String(self.dsh_workspace.clone()); }
-        match self.api.post("/api/chat", body) {
-            Ok(v) => {
-                if let Some(sid) = v.get("session_id").and_then(|x| x.as_str()) { self.ai_session = sid.to_string(); }
-                let tid = v.get("turn_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                if tid.is_empty() { self.message = "AI 未返回 turn_id".into(); return; }
-                self.ai_input.clear();
-                self.ai_scroll = 0; self.ai_follow = true;
-                self.ai_pending_text = text; self.ai_busy = true; self.ai_events.clear(); self.message = "AI 处理中…".into();
-                let api = self.api.clone();
-                let (tx, rx) = mpsc::channel();
-                self.ai_rx = Some(rx);
-                std::thread::spawn(move || {
-                    for _ in 0..1200 {
-                        std::thread::sleep(Duration::from_millis(150));
-                        let Ok(step) = api.get(&format!("/api/dsh/turn?id={tid}")) else { continue; };
-                        if let Some(p) = step.get("progress").and_then(|x| x.as_array()) { let _ = tx.send(AiUpdate::Progress(p.clone())); }
-                        if step.get("state").and_then(|x| x.as_str()) == Some("done") {
-                            let r = step.get("result");
-                            let reply = r.and_then(|r| r.get("reply")).and_then(|x| x.as_str()).unwrap_or("").to_string();
-                            if reply.is_empty() {
-                                let m = r.and_then(|r| r.get("message")).and_then(|x| x.as_str()).unwrap_or("unknown");
-                                let _ = tx.send(AiUpdate::Error(format!("AI 失败：{m}")));
-                            } else { let _ = tx.send(AiUpdate::Done(reply)); }
-                            return;
-                        }
-                    }
-                    let _ = tx.send(AiUpdate::Error("AI 超时".into()));
-                });
+        self.ai_input.clear();
+        self.ai_pending_text = text.clone();
+        self.ai_busy = true;
+        self.ai_events.clear();
+        self.ai_scroll = 0;
+        self.ai_follow = true;
+        self.message = "AI 处理中…".into();
+        let api = self.api.clone();
+        let session_id = self.ai_session.clone();
+        let dsh_mode = self.dsh_mode.clone();
+        let dsh_workspace = self.dsh_workspace.clone();
+        let (tx, rx) = mpsc::channel();
+        self.ai_rx = Some(rx);
+        std::thread::spawn(move || {
+            let mut body = serde_json::json!({"text": text, "session_id": session_id, "async": true});
+            if !dsh_mode.is_empty() { body["permission"] = serde_json::Value::String(dsh_mode); }
+            if !dsh_workspace.is_empty() { body["workspace"] = serde_json::Value::String(dsh_workspace); }
+            let v = match api.post("/api/chat", body) {
+                Ok(v) => v,
+                Err(e) => { let _ = tx.send(AiUpdate::Error(format!("AI 请求失败：{e}"))); return; }
+            };
+            if let Some(sid) = v.get("session_id").and_then(|x| x.as_str()) { let _ = tx.send(AiUpdate::Session(sid.to_string())); }
+            let tid = v.get("turn_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            if tid.is_empty() { let _ = tx.send(AiUpdate::Error("AI 未返回 turn_id".into())); return; }
+            for _ in 0..1200 {
+                std::thread::sleep(Duration::from_millis(150));
+                let Ok(step) = api.get(&format!("/api/dsh/turn?id={tid}")) else { continue; };
+                if let Some(p) = step.get("progress").and_then(|x| x.as_array()) { let _ = tx.send(AiUpdate::Progress(p.clone())); }
+                if step.get("state").and_then(|x| x.as_str()) == Some("done") {
+                    let r = step.get("result");
+                    let reply = r.and_then(|r| r.get("reply")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    if reply.is_empty() {
+                        let m = r.and_then(|r| r.get("message")).and_then(|x| x.as_str()).unwrap_or("unknown");
+                        let _ = tx.send(AiUpdate::Error(format!("AI 失败：{m}")));
+                    } else { let _ = tx.send(AiUpdate::Done(reply)); }
+                    return;
+                }
             }
-            Err(e) => self.message = format!("AI 请求失败：{e}"),
-        }
+            let _ = tx.send(AiUpdate::Error("AI 超时".into()));
+        });
     }
+
 
 }
 
