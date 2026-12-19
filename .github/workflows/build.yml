@@ -118,7 +118,7 @@ jobs:
             kind=$(printf '%s' "$base" | sed -E 's/.*_(allbin|sysbin|plugin)\.tar\.gz$/\1/')
             mv "$f" "/tmp/release_files/lingos-server-${VERSION}-linux-${arch}-${kind}.tar.gz"
           done
-          find /tmp/artifacts -name 'lingos-tui' -type f -exec sh -c 'for f; do d=$(basename "$(dirname "$f")"); arch=${d#lingos-tui-}; cp -n "$f" "/tmp/release_files/lingos-tui-${VERSION}-linux-${arch}"; done' sh {} +
+          VERSION="$VERSION" find /tmp/artifacts -name 'lingos-tui' -type f -exec sh -c 'for f; do d=$(basename "$(dirname "$f")"); arch=${d#lingos-tui-}; cp -n "$f" "/tmp/release_files/lingos-tui-${VERSION}-linux-${arch}"; done' sh {} +
           for f in /tmp/release_files/lingos-tui-*; do [ -f "$f" ] && chmod +x "$f"; done
           sed "s/^VERSION=.*/VERSION=\"${VERSION}\"/" scripts/install-lingos.sh > /tmp/release_files/install-lingos.sh
           chmod +x /tmp/release_files/install-lingos.sh
