@@ -96,6 +96,60 @@ fn markdown_lines(text: &str) -> Vec<Line<'static>> {
     out
 }
 
+fn human_label(key: &str) -> String {
+    let k = key.to_lowercase();
+    match k.as_str() {
+        "id" => "编号".into(), "name" => "名称".into(), "title" => "标题".into(), "status" => "状态".into(),
+        "online" => "在线".into(), "state" => "状态".into(), "role" => "角色".into(), "type" => "类型".into(),
+        "kind" => "类型".into(), "version" => "版本".into(), "message" => "信息".into(), "error" => "错误".into(),
+        "devices" => "设备".into(), "events" => "事件".into(), "files" => "文件".into(), "scenes" => "场景".into(),
+        "security" => "安全".into(), "users" => "用户".into(), "plugins" => "插件".into(), "sessions" => "会话".into(),
+        "settings" => "设置".into(), "ok" => "正常".into(), "detail" => "详情".into(), "time" => "时间".into(),
+        "enabled" => "启用".into(), "installed" => "已安装".into(), "builtin" => "内置".into(),
+        _ => setting_label(key),
+    }
+}
+fn scalar_text(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Null => "无".into(),
+        serde_json::Value::Bool(b) => if *b { "是".into() } else { "否".into() },
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Number(n) => n.to_string(),
+        _ => v.to_string(),
+    }
+}
+fn human_json_lines(value: &serde_json::Value) -> Vec<Line<'static>> {
+    fn walk(v: &serde_json::Value, indent: usize, out: &mut Vec<Line<'static>>) {
+        let pad = "  ".repeat(indent);
+        match v {
+            serde_json::Value::Object(o) => {
+                for (k, val) in o {
+                    match val {
+                        serde_json::Value::Object(_) | serde_json::Value::Array(_) => {
+                            out.push(Line::styled(format!("{}{}", pad, human_label(k)), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+                            walk(val, indent + 1, out);
+                        }
+                        _ => out.push(Line::raw(format!("{}{}：{}", pad, human_label(k), scalar_text(val)))),
+                    }
+                }
+            }
+            serde_json::Value::Array(a) => {
+                for (i, val) in a.iter().enumerate() {
+                    match val {
+                        serde_json::Value::Object(_) | serde_json::Value::Array(_) => { out.push(Line::raw(format!("{}•", pad))); walk(val, indent + 1, out); }
+                        _ => out.push(Line::raw(format!("{}• {}", pad, scalar_text(val)))),
+                    }
+                    let _ = i;
+                }
+            }
+            _ => out.push(Line::raw(format!("{}{}", pad, scalar_text(v)))),
+        }
+    }
+    let mut out = Vec::new();
+    walk(value, 0, &mut out);
+    if out.is_empty() { out.push(Line::raw("没有数据")); }
+    out
+}
 fn is_secret_key(key: &str) -> bool {
     let k = key.to_lowercase();
     ["token", "pass", "secret", "key", "webhook", "url", "email", "miio_devices"].iter().any(|x| k.contains(x))
@@ -239,11 +293,11 @@ enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String),
 enum ConfigRollback { Model(String), Thinking(String), Tools(bool), ThinkingShow(bool) }
 enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String>, gen: u64 }, Mcp(Result<serde_json::Value, String>, u64), AppCenter(Option<serde_json::Value>), AppAction(Result<serde_json::Value, String>, String), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Refresh { apps: Vec<String>, health: String, authed: bool, gen: u64 }, Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>, u64), SessionDelete(Result<serde_json::Value, String>, u64), SessionRename(Result<serde_json::Value, String>, String, u64), Ai { gen: u64, dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
-struct App { api: Api, mouse_enabled: bool, launcher_page: usize, tick: u64, apps_meta: Vec<serde_json::Value>, appcenter_selected: usize, appcenter_editing: bool, appcenter_path: String, appcenter_confirm: bool, appcenter_saving: bool, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, sandbox_busy: bool, mcp_action_busy: bool, info_gen: u64, mcp_gen: u64, apps: Vec<String>, selected: usize, message: String, cols: usize,
+struct App { api: Api, mouse_enabled: bool, launcher_page: usize, tick: u64, apps_meta: Vec<serde_json::Value>, info_value: Option<serde_json::Value>, appcenter_selected: usize, appcenter_editing: bool, appcenter_path: String, appcenter_confirm: bool, appcenter_saving: bool, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, sandbox_busy: bool, mcp_action_busy: bool, info_gen: u64, mcp_gen: u64, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
     ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, mcp_offset: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_offset: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, sessions_offset: usize, session_filter: String, session_searching: bool, ai_scroll: u16, ai_follow: bool, info_scroll: u16, mcp_confirm: Option<bool>, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
 impl App {
-    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, launcher_page: 0, tick: 0, apps_meta: Vec::new(), appcenter_selected: 0, appcenter_editing: false, appcenter_path: String::new(), appcenter_confirm: false, appcenter_saving: false, loads: Vec::new(), ai_busy: false, ai_rx: None, ai_pending_text: String::new(), ai_turn_session: String::new(), ai_load_gen: 0, ai_loading: false, config_busy: false, settings_saving: false, refresh_gen: 0, session_gen: 0, sandbox_busy: false, mcp_action_busy: false, info_gen: 0, mcp_gen: 0, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
+    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, launcher_page: 0, tick: 0, apps_meta: Vec::new(), info_value: None, appcenter_selected: 0, appcenter_editing: false, appcenter_path: String::new(), appcenter_confirm: false, appcenter_saving: false, loads: Vec::new(), ai_busy: false, ai_rx: None, ai_pending_text: String::new(), ai_turn_session: String::new(), ai_load_gen: 0, ai_loading: false, config_busy: false, settings_saving: false, refresh_gen: 0, session_gen: 0, sandbox_busy: false, mcp_action_busy: false, info_gen: 0, mcp_gen: 0, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
         mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, mcp_offset: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_offset: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, sessions_offset: 0, session_filter: String::new(), session_searching: false, ai_scroll: 0, ai_follow: true, info_scroll: 0, mcp_confirm: None, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
@@ -478,6 +532,7 @@ impl App {
     }
     fn load_info(&mut self, path: &str, mode: &'static str) {
         self.info = vec!["加载中…".to_string()];
+        self.info_value = None;
         self.info_scroll = 0;
         if mode == "settings" { self.settings_items.clear(); self.settings_selected = 0; self.settings_offset = 0; self.settings_editing = false; self.settings_edit_value.clear(); }
         self.info_gen = self.info_gen.wrapping_add(1);
@@ -637,6 +692,7 @@ impl App {
                     }
                 }
                 self.info = serde_json::to_string_pretty(&v).unwrap_or_default().lines().take(200).map(str::to_string).collect();
+                self.info_value = Some(v.clone());
             }
             Err(e) => self.info = vec![format!("读取失败：{e}")],
         }
@@ -905,7 +961,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         }
         if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
             let title = match app.mode { "devices" => "设备（只读原型）", "system" => "系统诊断（只读原型）", "files" => "文件（只读原型）", "scenes" => "场景（只读原型）", "security" => "安全（只读原型）", _ => "概览（只读原型）" };
-            let raw: Vec<Line> = app.info.iter().map(|x| Line::raw(x.clone())).collect();
+            let raw: Vec<Line> = if let Some(v) = &app.info_value { human_json_lines(v) } else { app.info.iter().map(|x| Line::raw(x.clone())).collect() };
             let wrapped = wrap_lines(&raw, chunks[1].width.saturating_sub(2) as usize);
             let visible = chunks[1].height.saturating_sub(2) as usize;
             let max_scroll = wrapped.len().saturating_sub(visible) as u16;
