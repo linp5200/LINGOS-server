@@ -13,10 +13,6 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
-concurrency:
-  group: build-${{ github.ref_type }}
-  cancel-in-progress: true
-
 permissions:
   contents: write
 
