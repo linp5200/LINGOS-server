@@ -219,7 +219,7 @@ impl Api {
 
 enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String), Error(String) }
 enum ConfigRollback { Model(String), Thinking(String), Tools(bool), ThinkingShow(bool) }
-enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Refresh { apps: Vec<String>, health: String, authed: bool, gen: u64 }, Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>, u64), SessionDelete(Result<serde_json::Value, String>), SessionRename(Result<serde_json::Value, String>, String), Ai { gen: u64, dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
+enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Refresh { apps: Vec<String>, health: String, authed: bool, gen: u64 }, Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>, u64), SessionDelete(Result<serde_json::Value, String>, u64), SessionRename(Result<serde_json::Value, String>, String, u64), Ai { gen: u64, dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
 struct App { api: Api, mouse_enabled: bool, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
@@ -334,12 +334,13 @@ impl App {
         self.ai_load_gen = self.ai_load_gen.wrapping_add(1); self.ai_loading = false;
         let api = self.api.clone();
         let sid = self.ai_session.clone();
+        let generation = self.session_gen;
         self.message = "删除会话中…".into();
         let (tx, rx) = mpsc::channel();
         self.loads.push(rx);
         std::thread::spawn(move || {
             let result = api.delete(&format!("/api/ai/sessions/{}", sid));
-            let _ = tx.send(LoadUpdate::SessionDelete(result));
+            let _ = tx.send(LoadUpdate::SessionDelete(result, generation));
         });
     }
     fn save_config_async(&mut self, body: serde_json::Value, success: String, rollback: ConfigRollback) {
@@ -515,7 +516,8 @@ impl App {
                 }
                 return;
             }
-            LoadUpdate::SessionDelete(result) => {
+            LoadUpdate::SessionDelete(result, generation) => {
+                if generation != self.session_gen { return; }
                 match result {
                     Ok(_) => {
                         if self.mode == "ai" { self.ai_index = 0; self.message = "会话已删除".into(); self.load_ai(); }
@@ -525,7 +527,8 @@ impl App {
                 }
                 return;
             }
-            LoadUpdate::SessionRename(result, title) => {
+            LoadUpdate::SessionRename(result, title, generation) => {
+                if generation != self.session_gen { return; }
                 match result { Ok(_) => { self.ai_title = title; self.message = "会话已重命名".into(); }, Err(e) => self.message = format!("重命名失败：{e}") }
                 return;
             }
@@ -1179,13 +1182,14 @@ fn main() -> io::Result<()> {
                             let body = serde_json::json!({"title": title});
                             let api = app.api.clone();
                             let sid = app.ai_session.clone();
+                            let generation = app.session_gen;
                             app.renaming = false;
                             app.message = "重命名中…".into();
                             let (tx, rx) = mpsc::channel();
                             app.loads.push(rx);
                             std::thread::spawn(move || {
                                 let result = api.post(&format!("/api/ai/sessions/{}/rename", sid), body);
-                                let _ = tx.send(LoadUpdate::SessionRename(result, title));
+                                let _ = tx.send(LoadUpdate::SessionRename(result, title, generation));
                             });
                         }
                         KeyCode::Backspace => { app.rename_value.pop(); }
