@@ -427,18 +427,18 @@ def main(argv: list[str]) -> int:
         gate = "LINGOS_ENABLE_DSH_WEB" if args.cmd == "dsh-web" else "LINGOS_ENABLE_DSH_PLUGINS"
         if os.environ.get(gate) != "1":
             die(f"{gate}=1 未设置；DSH 原前端/插件默认关闭", 1)
-        dsh = ROOT / "state" / "dsh" / "bin" / "dsh"
-        if not dsh.is_file():
-            die(f"DSH runtime 不存在：{dsh}", 1)
-        if args.cmd == "dsh-web":
-            os.execv(str(dsh), [str(dsh), "web"] + list(args.args or []))
         av = list(args.args or [])
-        if "add" in av:
+        if args.cmd == "dsh-plugin" and "add" in av:
             i = av.index("add")
             pkg = av[i + 1] if i + 1 < len(av) else ""
             allow = [x.strip() for x in os.environ.get("LINGOS_DSH_PLUGIN_ALLOWLIST", "").split(",") if x.strip()]
             if not pkg or pkg not in allow:
                 die("DSH 插件不在 LINGOS_DSH_PLUGIN_ALLOWLIST 白名单中", 1)
+        dsh = ROOT / "state" / "dsh" / "bin" / "dsh"
+        if not dsh.is_file():
+            die(f"DSH runtime 不存在：{dsh}", 1)
+        if args.cmd == "dsh-web":
+            os.execv(str(dsh), [str(dsh), "web"] + av)
         os.execv(str(dsh), [str(dsh), "plugin", "--profile", "sdk-minimal"] + av)
     if args.cmd == "version": print(version()); return 0
     parser.print_help()
