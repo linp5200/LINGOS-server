@@ -1634,6 +1634,16 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(raw)
             return
+        if path == "/api/apps/catalog":
+            if not self._require():
+                return
+            try:
+                cat = json.loads((Path(__file__).resolve().with_name("apps.catalog.json")).read_text(encoding="utf-8"))
+                apps = cat.get("apps", []) if isinstance(cat, dict) else cat
+                self._json(200, {"apps": apps if isinstance(apps, list) else []})
+            except Exception:
+                self._json(200, {"apps": []})
+            return
         if path == "/api/apps":
             if not self._require():
                 return
