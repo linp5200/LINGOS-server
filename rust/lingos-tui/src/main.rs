@@ -473,7 +473,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             if lines.is_empty() { lines.push(Line::raw("没有可读取的设置项")); }
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 设置 · ↑↓ 选择 · e 编辑 · r 刷新 · Esc 返回 "));
             f.render_widget(body, chunks[1]);
-            f.render_widget(Paragraph::new("敏感值显示为 ***；编辑后 POST /api/settings").block(Block::default().borders(Borders::ALL)), chunks[2]);
+            f.render_widget(Paragraph::new("敏感值显示为 *** · Esc/q 或点击页脚返回").block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
         if app.mode == "dsh" {
@@ -626,7 +626,7 @@ fn main() -> io::Result<()> {
                     continue;
                 }
                 match k.code {
-                    KeyCode::Esc => { app.mode = "apps"; app.message.clear(); }
+                    KeyCode::Esc | KeyCode::Char('q') => { app.mode = "apps"; app.message.clear(); }
                     KeyCode::Up | KeyCode::Char('k') => app.settings_selected = app.settings_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') => app.settings_selected = (app.settings_selected + 1).min(app.settings_items.len().saturating_sub(1)),
                     KeyCode::Char('r') => app.load_info("/api/settings", "settings"),
@@ -799,7 +799,7 @@ fn main() -> io::Result<()> {
                 let cell = ((size.width.saturating_sub(2)) / cols as u16).max(8) as usize;
                 let row = m.row as usize;
                 let col = m.column as usize;
-                let info_mode = matches!(app.mode, "devices" | "system" | "files" | "scenes" | "security" | "overview" | "dsh");
+                let info_mode = matches!(app.mode, "devices" | "system" | "files" | "scenes" | "security" | "overview" | "dsh" | "settings");
                 if info_mode && row == footer_row {
                     app.mode = "apps"; app.info_scroll = 0; app.message.clear();
                 } else if app.mode == "mcp" && row == footer_row {
