@@ -39,6 +39,20 @@ class FakeHarness:
 
 
 class DshGatewayTest(unittest.TestCase):
+    def test_chat_permission_switches_sandbox_policy(self):
+        home = "/tmp/dsh-test-home"
+        Path(home).mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {
+            "LINGOS_DSH_ENABLED": "1", "LINGOS_DSH_HOME": home,
+            "LINGOS_DSH_BIN": sys.executable,
+            "LINGOS_DSH_SANDBOX_MODE": "danger-full-access", "LINGOS_DSH_WORKSPACE": "/",
+        }, clear=False):
+            g = DshGateway(Path(d), harness_factory=lambda **kw: FakeHarness(**kw))
+            out = g.chat("hi", "s", permission="read-only", workspace="/tmp/ws")
+            self.assertTrue(out["ok"])
+            self.assertEqual(g.health()["sandbox_mode"], "read-only")
+            self.assertEqual(g.health()["workspace"], "/tmp/ws")
+
     def test_sandbox_policy_persists_across_gateway_instances(self):
         with tempfile.TemporaryDirectory() as d:
             with patch.dict(os.environ, {"LINGOS_DSH_SANDBOX_MODE": "danger-full-access", "LINGOS_DSH_WORKSPACE": "/"}, clear=False):
