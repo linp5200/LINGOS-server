@@ -221,10 +221,10 @@ enum AiUpdate { Progress(Vec<serde_json::Value>), Done(String), Error(String) }
 
 struct App { api: Api, mouse_enabled: bool, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_offset: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, sessions_offset: usize, session_filter: String, session_searching: bool, ai_scroll: u16, ai_follow: bool, info_scroll: u16, mcp_confirm: Option<bool>, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, mcp_offset: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_offset: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, sessions_offset: usize, session_filter: String, session_searching: bool, ai_scroll: u16, ai_follow: bool, info_scroll: u16, mcp_confirm: Option<bool>, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
 impl App {
     fn new(api: Api) -> Self { Self { api, mouse_enabled: true, ai_busy: false, ai_rx: None, ai_pending_text: String::new(), apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_offset: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, sessions_offset: 0, session_filter: String::new(), session_searching: false, ai_scroll: 0, ai_follow: true, info_scroll: 0, mcp_confirm: None, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, mcp_offset: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_offset: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, sessions_offset: 0, session_filter: String::new(), session_searching: false, ai_scroll: 0, ai_follow: true, info_scroll: 0, mcp_confirm: None, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -342,7 +342,7 @@ impl App {
         self.message = format!("切换到会话：{}", self.ai_title);
     }
     fn load_mcp(&mut self) {
-        self.mcp_pending.clear(); self.mcp_selected = 0; self.mcp_confirm = None;
+        self.mcp_pending.clear(); self.mcp_selected = 0; self.mcp_offset = 0; self.mcp_confirm = None;
         if let Ok(v) = self.api.get("/api/mcp/pending") {
             if let Some(a) = v.get("pending").and_then(|x| x.as_array()) { self.mcp_pending = a.clone(); }
         }
@@ -638,16 +638,18 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         }
         if app.mode == "mcp" {
             let mut lines: Vec<Line> = Vec::new();
-            for (i, m) in app.mcp_pending.iter().enumerate() {
+            let visible_items = ((chunks[1].height.saturating_sub(2)) / 2).max(1) as usize;
+            if app.mcp_selected < app.mcp_offset { app.mcp_offset = app.mcp_selected; }
+            if app.mcp_selected >= app.mcp_offset + visible_items { app.mcp_offset = app.mcp_selected + 1 - visible_items; }
+            if app.mcp_offset + visible_items > app.mcp_pending.len() { app.mcp_offset = app.mcp_pending.len().saturating_sub(visible_items); }
+            for (i, m) in app.mcp_pending.iter().enumerate().skip(app.mcp_offset).take(visible_items) {
                 let title = m.get("title").and_then(|x| x.as_str()).or(m.get("action").and_then(|x| x.as_str())).unwrap_or("请求");
                 let id = m.get("pending_id").and_then(|x| x.as_str()).unwrap_or("");
                 let mark = if i == app.mcp_selected { "▍" } else { " " };
                 let line = clip_display(&format!("{mark} {title}  {id}"), chunks[1].width.saturating_sub(2) as usize);
                 lines.push(Line::styled(line, if i == app.mcp_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
-                if let Some(p) = m.get("payload") {
-                    let p = clip_display(&format!("   {p}"), chunks[1].width.saturating_sub(2) as usize);
-                    lines.push(Line::styled(p, Style::default().fg(Color::DarkGray)));
-                }
+                let payload = m.get("payload").map(|p| clip_display(&format!("   {p}"), chunks[1].width.saturating_sub(2) as usize)).unwrap_or_default();
+                lines.push(Line::styled(payload, Style::default().fg(Color::DarkGray)));
             }
             if lines.is_empty() { lines.push(Line::raw("没有待处理请求")); }
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" MCP 待审批 · a 批准 · x 拒绝 · g 输入 root key · Esc 返回 "));
@@ -1056,10 +1058,10 @@ fn main() -> io::Result<()> {
                         } else { app.settings_selected = idx; }
                     }
                 } else if app.mode == "mcp" && row >= body_y && col >= body_x {
-                    let mut yy = body_y;
-                    for (i, m) in app.mcp_pending.iter().enumerate() {
-                        if row == yy { app.mcp_selected = i; app.mcp_confirm = None; break; }
-                        yy += 1 + if m.get("payload").is_some() { 1 } else { 0 };
+                    let y = row.saturating_sub(body_y);
+                    if y % 2 == 0 {
+                        let idx = app.mcp_offset + y / 2;
+                        if idx < app.mcp_pending.len() { app.mcp_selected = idx; app.mcp_confirm = None; }
                     }
                 } else if app.mode == "help" {
                     app.mode = "apps";
