@@ -799,6 +799,7 @@ fn main() -> io::Result<()> {
                 let cell = ((size.width.saturating_sub(2)) / cols as u16).max(8) as usize;
                 let row = m.row as usize;
                 let col = m.column as usize;
+                let info_mode = matches!(app.mode, "devices" | "system" | "files" | "scenes" | "security" | "overview" | "dsh" | "settings");
                 if app.mode == "apps" && row == footer_row {
                     if (1..=8).contains(&col) { app.mode = "help"; }
                     else if (11..=26).contains(&col) { app.load_info("/api/dsh/health", "dsh"); }
