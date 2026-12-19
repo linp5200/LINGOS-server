@@ -219,7 +219,7 @@ impl Api {
 
 enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String), Error(String) }
 enum ConfigRollback { Model(String), Thinking(String), Tools(bool), ThinkingShow(bool) }
-enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>), SessionDelete(Result<serde_json::Value, String>), SessionRename(Result<serde_json::Value, String>, String), Ai { dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
+enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Refresh { apps: Vec<String>, health: String, authed: bool }, Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>), SessionDelete(Result<serde_json::Value, String>), SessionRename(Result<serde_json::Value, String>, String), Ai { dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
 struct App { api: Api, mouse_enabled: bool, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
@@ -231,6 +231,18 @@ impl App {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
         self.message = format!("{} · {}", self.api.health(), auth);
+    }
+    fn refresh_async(&mut self) {
+        let api = self.api.clone();
+        let (tx, rx) = mpsc::channel();
+        self.loads.push(rx);
+        self.message = "刷新中…".into();
+        std::thread::spawn(move || {
+            let apps = api.apps();
+            let health = api.health();
+            let authed = api.authed();
+            let _ = tx.send(LoadUpdate::Refresh { apps, health, authed });
+        });
     }
     fn load_ai(&mut self) {
         self.ai_busy = false; self.ai_rx = None; self.ai_pending_text.clear(); self.ai_turn_session.clear();
@@ -449,6 +461,11 @@ impl App {
                         self.message = format!("保存失败：{e}");
                     }
                 }
+                return;
+            }
+            LoadUpdate::Refresh { apps, health, authed } => {
+                self.apps = apps;
+                self.message = format!("{} · {}", health, if authed { "已登录（复用会话）" } else { "未登录（需先登录）" });
                 return;
             }
             LoadUpdate::Sandbox(result) => {
@@ -1184,7 +1201,7 @@ fn main() -> io::Result<()> {
             }
             match k.code {
                 KeyCode::Char('q') => break,
-                KeyCode::Char('r') => app.refresh(),
+                KeyCode::Char('r') => app.refresh_async(),
                 KeyCode::Down | KeyCode::Char('j') => app.selected = (app.selected + 1).min(app.apps.len().saturating_sub(1)),
                 KeyCode::Up | KeyCode::Char('k') => app.selected = app.selected.saturating_sub(1),
                 KeyCode::Enter => app.open(app.selected),
