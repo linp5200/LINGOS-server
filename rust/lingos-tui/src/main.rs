@@ -30,6 +30,17 @@ fn clip_display(text: &str, width: usize) -> String {
     out
 }
 
+fn clip_tail(text: &str, width: usize) -> String {
+    let mut out: Vec<char> = Vec::new();
+    let mut used = 0usize;
+    for ch in text.chars().rev() {
+        let w = UnicodeWidthStr::width(ch.to_string().as_str());
+        if used + w > width { break; }
+        out.push(ch); used += w;
+    }
+    out.iter().rev().collect()
+}
+
 fn pad_display(text: &str, width: usize) -> String {
     let mut out = clip_display(text, width);
     let used = display_width(&out);
@@ -472,7 +483,8 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let mut lines: Vec<Line> = Vec::new();
             let filter = app.session_filter.to_lowercase();
             let shown: Vec<&(String, String)> = app.ai_sessions.iter().filter(|(_, t)| filter.is_empty() || t.to_lowercase().contains(&filter)).collect();
-            let visible = chunks[1].height.saturating_sub(2) as usize;
+            let reserve = if app.session_searching { 1 } else { 0 };
+            let visible = chunks[1].height.saturating_sub(2 + reserve) as usize;
             if app.sessions_selected < app.sessions_offset { app.sessions_offset = app.sessions_selected; }
             if app.sessions_selected >= app.sessions_offset + visible { app.sessions_offset = app.sessions_selected + 1 - visible.max(1); }
             if app.sessions_offset + visible > shown.len() { app.sessions_offset = shown.len().saturating_sub(visible); }
@@ -481,7 +493,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 let title = clip_display(&format!("{mark}{title}"), chunks[1].width.saturating_sub(2) as usize);
                 lines.push(Line::styled(title, if i == app.sessions_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
             }
-            if app.session_searching { lines.push(Line::styled(format!("搜索：{}_  Enter 完成 / Esc 清空", app.session_filter), Style::default().fg(Color::Cyan))); }
+            if app.session_searching { lines.truncate(visible); lines.push(Line::styled(format!("搜索：{}_  Enter 完成 / Esc 清空", app.session_filter), Style::default().fg(Color::Cyan))); }
             if lines.is_empty() { lines.push(Line::raw("没有会话")); }
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" AI 会话列表 · ↑↓ 选择 · Enter 打开 · Esc 返回 "));
             f.render_widget(body, chunks[1]);
@@ -565,7 +577,8 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             f.render_widget(body, chunks[1]);
             let input_width = chunks[2].width.saturating_sub(2) as usize;
             let btn = "[发送]";
-            let left_text = format!("› {}", app.ai_input);
+            let max_left = input_width.saturating_sub(display_width(btn) + 1);
+            let left_text = clip_tail(&format!("› {}", app.ai_input), max_left);
             let pad = input_width.saturating_sub(display_width(&left_text) + display_width(btn));
             let input_line = Line::from(vec![Span::raw(left_text), Span::raw(" ".repeat(pad)), Span::styled(btn, Style::default().fg(Color::Cyan))]);
             let input = Paragraph::new(input_line).block(Block::default().borders(Borders::ALL).title(" 输入 · Enter 发送 · 点击右侧[发送] · Esc 返回 "));
@@ -604,10 +617,10 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         }
         if app.mode == "dsh" {
             let summary = format!("权限：{} · 工作区：{}\n\n1 仅查看 · 2 仅工作区 · 3 完全权限 · w 设置工作区 · Esc 返回\n{}", app.dsh_mode, app.dsh_workspace, if app.workspace_editing { format!("工作区输入：{}_", app.workspace_value) } else { String::new() });
-            let status = if app.message.is_empty() { String::new() } else { format!("\n状态：{}", app.message) };
-            let body = Paragraph::new(format!("{}\n\n{}{}", summary, app.info.join("\n"), status)).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 工作区/权限（全局沙箱） "));
+            let body = Paragraph::new(format!("{}\n\n{}", summary, app.info.join("\n"))).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 工作区/权限（全局沙箱） "));
             f.render_widget(body, chunks[1]);
-            f.render_widget(Paragraph::new("修改将重启 DSH runtime；工作区必须是绝对路径").block(Block::default().borders(Borders::ALL)), chunks[2]);
+            let footer = if app.message.is_empty() { "修改将重启 DSH runtime；工作区必须是绝对路径".to_string() } else { format!("状态：{}", app.message) };
+            f.render_widget(Paragraph::new(footer).block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
         if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
@@ -640,7 +653,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" MCP 待审批 · a 批准 · x 拒绝 · g 输入 root key · Esc 返回 "));
             f.render_widget(body, chunks[1]);
             let footer_text = if app.mcp_editing { format!("root key: {}_  Enter 保存 · Esc 取消", "*".repeat(app.mcp_root_key.chars().count())) }
-                else if !app.message.is_empty() { format!("{}  ·  [批准 a] [拒绝 x]", app.message) }
+                else if !app.message.is_empty() { format!(" [批准 a]  [拒绝 x]   {}", app.message) }
                 else { " [批准 a]  [拒绝 x]   ↑↓ 选择 · Esc 返回".to_string() };
             let footer = Paragraph::new(footer_text).block(Block::default().borders(Borders::ALL));
             f.render_widget(footer, chunks[2]);
@@ -777,6 +790,12 @@ fn main() -> io::Result<()> {
         match event::read()? {
             Event::Key(k) => {
             if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') { break; }
+            if k.code == KeyCode::Char('M') && !(app.settings_editing || app.session_searching || app.renaming || app.mcp_editing || app.workspace_editing || app.mode == "ai") {
+                app.mouse_enabled = !app.mouse_enabled;
+                if app.mouse_enabled { let _ = execute!(terminal.backend_mut(), EnableMouseCapture); app.message = "鼠标已开启".into(); }
+                else { let _ = execute!(terminal.backend_mut(), DisableMouseCapture); app.message = "鼠标已关闭（可拖选复制）".into(); }
+                continue;
+            }
             if app.mode == "help" {
                 if matches!(k.code, KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q') | KeyCode::Char('h')) { app.mode = "apps"; }
                 continue;
@@ -971,11 +990,6 @@ fn main() -> io::Result<()> {
                 KeyCode::Up | KeyCode::Char('k') => app.selected = app.selected.saturating_sub(1),
                 KeyCode::Enter => app.open(app.selected),
                 KeyCode::Char('w') => app.load_info("/api/dsh/health", "dsh"),
-                KeyCode::Char('M') => {
-                    app.mouse_enabled = !app.mouse_enabled;
-                    if app.mouse_enabled { let _ = execute!(terminal.backend_mut(), EnableMouseCapture); app.message = "鼠标已开启".into(); }
-                    else { let _ = execute!(terminal.backend_mut(), DisableMouseCapture); app.message = "鼠标已关闭（可拖选复制）".into(); }
-                }
                 KeyCode::Char('?') | KeyCode::Char('h') => app.mode = "help",
                 _ => {}
             }
