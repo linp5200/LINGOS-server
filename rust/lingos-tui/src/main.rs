@@ -385,7 +385,11 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         if app.mode == "ai" {
             let w = chunks[1].width.saturating_sub(4) as usize;
             let mut lines: Vec<Line> = vec![Line::styled(format!("✧ {}", if app.ai_title.is_empty() { "AI 助手" } else { &app.ai_title }), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Line::styled(format!("模型 {} · 思考 {} · 工具 {} · 思考链 {}  （Ctrl-O/T/E/H 切换）", app.ai_model, app.ai_thinking, if app.ai_show_tools { "开" } else { "关" }, if app.ai_show_thinking { "开" } else { "关" }), Style::default().fg(Color::DarkGray)), Line::raw("")];
+                Line::styled(format!("模型 {}  [点击切换]", app.ai_model), Style::default().fg(Color::DarkGray)),
+                Line::styled(format!("思考 {}  [点击切换]", app.ai_thinking), Style::default().fg(Color::DarkGray)),
+                Line::styled(format!("工具 {}  [点击切换]", if app.ai_show_tools { "开" } else { "关" }), Style::default().fg(Color::DarkGray)),
+                Line::styled(format!("思考链 {}  [点击切换]", if app.ai_show_thinking { "开" } else { "关" }), Style::default().fg(Color::DarkGray)),
+                Line::raw("")];
             let total = app.ai_history.len();
             for (i, (q, a)) in app.ai_history.iter().enumerate() {
                 let user = format!("你：{}", q);
@@ -801,6 +805,8 @@ fn main() -> io::Result<()> {
                     let grid_col = (col - body_x) / cell;
                     let idx = grid_row * cols + grid_col;
                     if idx < app.apps.len() { app.open(idx); }
+                } else if app.mode == "ai" {
+                    match row { 5 => app.cycle_model(), 6 => app.cycle_thinking(), 7 => app.toggle_tools(), 8 => app.toggle_thinking(), _ => {} }
                 }
             }
             },
