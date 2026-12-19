@@ -110,7 +110,7 @@ jobs:
           mkdir -p /tmp/release_files
           # 每个架构 artifact 独立子目录——find 收集全部 tar.gz（避免 merge 覆盖）
           find /tmp/artifacts -name '*.tar.gz' -exec cp -n {} /tmp/release_files/ \;
-          find /tmp/artifacts -name 'lingos-tui' -type f -exec sh -c 'for f; do d=$(basename "$(dirname "$f")"); cp -n "$f" "/tmp/release_files/$d"; done' sh {} +
+          find /tmp/artifacts -name 'lingos-tui' -type f -exec sh -c 'for f; do d=$(basename "$(dirname "$f")"); arch=${d#lingos-tui-}; cp -n "$f" "/tmp/release_files/lingos-tui-${GITHUB_REF_NAME}-${arch}"; done' sh {} +
           for f in /tmp/release_files/lingos-tui-*; do [ -f "$f" ] && chmod +x "$f"; done
           VERSION="${GITHUB_REF_NAME#v}"
           sed "s/^VERSION=.*/VERSION=\"${VERSION}\"/" scripts/install-lingos.sh > /tmp/release_files/install-lingos.sh
