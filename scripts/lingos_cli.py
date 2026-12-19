@@ -380,7 +380,7 @@ def main(argv: list[str]) -> int:
     sub.add_parser("doctor"); sub.add_parser("urls")
     p = sub.add_parser("setup-code"); sub.add_parser("pair-code")
     p = sub.add_parser("log"); p.add_argument("-n", type=int, default=80)
-    p = sub.add_parser("tui"); p.add_argument("--url", default=None); p.add_argument("--no-start", action="store_true"); p.add_argument("--remote", action="store_true"); p.add_argument("--backend", choices=("python", "rust"), default=None, help="终端前端后端（默认 python；可设 LINGOS_TUI_BACKEND）")
+    p = sub.add_parser("tui"); p.add_argument("--url", default=None); p.add_argument("--no-start", action="store_true"); p.add_argument("--remote", action="store_true"); p.add_argument("--backend", choices=("python", "rust"), default=None, help="终端前端后端（默认 rust；可设 LINGOS_TUI_BACKEND）")
     p = sub.add_parser("dsh-web"); p.add_argument("args", nargs=argparse.REMAINDER); p.set_defaults(cmd="dsh-web")
     p = sub.add_parser("dsh-plugin"); p.add_argument("args", nargs=argparse.REMAINDER); p.set_defaults(cmd="dsh-plugin")
     sub.add_parser("version")
@@ -410,13 +410,18 @@ def main(argv: list[str]) -> int:
         p = ROOT / "run" / "pair_code"; die(f"没有待用配对码: {p}", 1) if not p.is_file() else None; print(p.read_text().strip()); return 0
     if args.cmd == "log": return tail_log(max(1, args.n))
     if args.cmd == "tui":
-        backend = (args.backend or os.environ.get("LINGOS_TUI_BACKEND") or "python").strip().lower()
+        explicit = args.backend or os.environ.get("LINGOS_TUI_BACKEND")
+        backend = (explicit or "rust").strip().lower()
         if backend == "rust":
             binary = ROOT / "bin" / "lingos-tui"
             if not binary.is_file():
-                die(f"Rust TUI 未安装：{binary}；请重新安装或使用 --backend python", 1)
-            url = args.url or os.environ.get("LINGOS_URL") or "http://127.0.0.1:" + os.environ.get("LINGOS_WEB_PORT", "8083")
-            os.execv(str(binary), [str(binary), url])
+                if explicit:
+                    die(f"Rust TUI 未安装：{binary}；请重新安装或使用 --backend python", 1)
+                print("lingos: Rust TUI 未安装，回退到 Python TUI", file=sys.stderr)
+                backend = "python"
+            else:
+                url = args.url or os.environ.get("LINGOS_URL") or "http://127.0.0.1:" + os.environ.get("LINGOS_WEB_PORT", "8083")
+                os.execv(str(binary), [str(binary), url])
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         try:
             from lingos_tui import run_tui

@@ -58,6 +58,11 @@ class LingosCliTest(unittest.TestCase):
         self.assertEqual(saved["mode"], "background")
         self.assertTrue(saved["persist"])
 
+    def test_tui_explicit_rust_missing_binary_is_an_error(self):
+        p = self.run_cli("tui", "--backend", "rust", "--no-start")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("Rust TUI 未安装", p.stderr)
+
     def test_dsh_entries_are_default_closed(self):
         p = self.run_cli("dsh-web")
         self.assertNotEqual(p.returncode, 0)
