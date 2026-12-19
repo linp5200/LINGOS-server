@@ -218,7 +218,7 @@ impl Api {
 }
 
 enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String), Error(String) }
-enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), Ai { dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
+enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), McpAction(Result<serde_json::Value, String>, bool), Ai { dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
 struct App { api: Api, mouse_enabled: bool, load_rx: Option<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
@@ -393,11 +393,17 @@ impl App {
             return;
         }
         let id = m.get("pending_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-        let path = if approve { "/api/mcp/approve" } else { "/api/mcp/reject" };
-        match self.api.post_root(path, serde_json::json!({"pending_id": id}), &self.mcp_root_key) {
-            Ok(_) => { self.mcp_root_key.clear(); self.mcp_editing = false; self.load_mcp(); self.message = if approve { "MCP 已批准".into() } else { "MCP 已拒绝".into() }; }
-            Err(e) => self.message = format!("MCP 操作失败：{e}"),
-        }
+        let path = if approve { "/api/mcp/approve" } else { "/api/mcp/reject" }.to_string();
+        let api = self.api.clone();
+        let root = self.mcp_root_key.clone();
+        let (tx, rx) = mpsc::channel();
+        self.load_rx = Some(rx);
+        self.message = "提交审批…".into();
+        self.mcp_confirm = None;
+        std::thread::spawn(move || {
+            let result = api.post_root(&path, serde_json::json!({"pending_id": id}), &root);
+            let _ = tx.send(LoadUpdate::McpAction(result, approve));
+        });
     }
     fn load_info(&mut self, path: &str, mode: &'static str) {
         self.info = vec!["加载中…".to_string()];
@@ -421,6 +427,14 @@ impl App {
         let Some(update) = update else { return; };
         self.load_rx = None;
         let (mode, result) = match update {
+            LoadUpdate::McpAction(result, approve) => {
+                if self.mode != "mcp" { return; }
+                match result {
+                    Ok(_) => { self.mcp_root_key.clear(); self.mcp_editing = false; self.message = if approve { "MCP 已批准".into() } else { "MCP 已拒绝".into() }; self.load_mcp(); }
+                    Err(e) => self.message = format!("MCP 操作失败：{e}"),
+                }
+                return;
+            }
             LoadUpdate::Info { mode, result } => (mode, result),
             LoadUpdate::Ai { dsh, settings, sessions, detail, index } => {
                 if self.mode == "ai" { self.apply_ai_data(dsh, settings, sessions, detail, index); }
