@@ -807,6 +807,20 @@ fn main() -> io::Result<()> {
                     if idx < app.apps.len() { app.open(idx); }
                 } else if app.mode == "ai" {
                     match row { 5 => app.cycle_model(), 6 => app.cycle_thinking(), 7 => app.toggle_tools(), 8 => app.toggle_thinking(), _ => {} }
+                } else if app.mode == "sessions" && row >= body_y && col >= body_x {
+                    let idx = (row - body_y) as usize;
+                    if idx < app.ai_sessions.len() { app.sessions_selected = idx; app.ai_index = idx; app.mode = "ai"; app.load_ai(); }
+                } else if app.mode == "settings" && row >= body_y && col >= body_x {
+                    let idx = (row - body_y) as usize;
+                    if idx < app.settings_items.len() { app.settings_selected = idx; }
+                } else if app.mode == "mcp" && row >= body_y && col >= body_x {
+                    let mut yy = body_y;
+                    for (i, m) in app.mcp_pending.iter().enumerate() {
+                        if row == yy { app.mcp_selected = i; break; }
+                        yy += 1 + if m.get("payload").is_some() { 1 } else { 0 };
+                    }
+                } else if app.mode == "help" {
+                    app.mode = "apps";
                 }
             }
             },
