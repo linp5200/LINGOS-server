@@ -372,6 +372,7 @@ impl App {
         self.save_config_async(serde_json::json!({"ai_model": self.ai_model}), format!("模型：{}", self.ai_model), ConfigRollback::Model(old));
     }
     fn cycle_thinking(&mut self) {
+        if self.config_busy { self.message = "配置保存中，请稍候".into(); return; }
         let modes = ["auto", "off", "low", "high"];
         let old = self.ai_thinking.clone();
         let i = modes.iter().position(|m| *m == self.ai_thinking).unwrap_or(0);
@@ -380,7 +381,7 @@ impl App {
     }
     fn new_session(&mut self) {
         self.ai_busy = false; self.ai_rx = None; self.ai_pending_text.clear(); self.ai_turn_session.clear();
-        self.ai_load_gen = self.ai_load_gen.wrapping_add(1); self.ai_loading = false;
+        self.ai_load_gen = self.ai_load_gen.wrapping_add(1); self.ai_loading = true;
         let api = self.api.clone();
         self.message = "新建会话中…".into();
         let (tx, rx) = mpsc::channel();
@@ -497,6 +498,7 @@ impl App {
                 return;
             }
             LoadUpdate::SessionNew(result) => {
+                self.ai_loading = false;
                 match result {
                     Ok(v) => {
                         self.ai_session = v.get("session_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
