@@ -933,7 +933,7 @@ fn main() -> io::Result<()> {
     let base = match validate_base(&base) { Ok(v) => v, Err(e) => { eprintln!("{e}"); std::process::exit(1); } };
     let remote = std::env::var("LINGOS_TUI_REMOTE").map(|v| v == "1" || v == "true").unwrap_or(false);
     let mut app = App::new(Api::new(base.clone()));
-    app.refresh();
+    app.refresh_async();
     let is_setup = app.api.health_json().and_then(|v| v.get("setup").and_then(|x| x.as_bool())).unwrap_or(false);
     if is_setup {
         let mut ok = false;
@@ -949,7 +949,7 @@ fn main() -> io::Result<()> {
             }
         }
         if !ok { eprintln!("管理员初始化失败"); std::process::exit(1); }
-        app.refresh();
+        app.refresh_async();
     } else if !app.api.authed() {
         let mut ok = false;
         for attempt in 0..3 {
@@ -961,7 +961,7 @@ fn main() -> io::Result<()> {
             }
         }
         if !ok { eprintln!("登录失败"); std::process::exit(1); }
-        app.refresh();
+        app.refresh_async();
     }
     // Windows-style first-run OOBE, using the same shared marker/API as Web/TUI.
     if let Ok(status) = app.api.get("/api/oobe/status") {
