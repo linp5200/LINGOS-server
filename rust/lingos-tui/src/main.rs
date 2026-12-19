@@ -17,14 +17,14 @@ use crossterm::{
 fn session_file() -> String {
     std::env::var("LINGOS_TUI_SESSION_FILE").unwrap_or_else(|_| "/LINGOS/state/tui_session.json".into())
 }
-fn setting_label(key: &str) -> &'static str {
+fn setting_label(key: &str) -> String {
     match key {
-        "language" => "语言", "display_name" => "设备/家庭名称", "weather_city" => "天气城市",
-        "ai_model" => "AI 模型", "ai_thinking_mode" => "思考强度", "ai_show_tools" => "显示工具卡",
-        "ai_show_thinking" => "显示思考链", "ha_url" => "Home Assistant 地址", "ha_token" => "HA 令牌",
-        "notify_webhook" => "通知 Webhook", "notify_email_to" => "通知邮箱", "smtp_host" => "SMTP 主机",
-        "recording_keep_days" => "录像保留天数", "mqtt_host" => "MQTT 主机", "mqtt_user" => "MQTT 用户",
-        "sms_provider" => "短信服务商", "sms_url" => "短信 URL", _ => key,
+        "language" => "语言".to_string(), "display_name" => "设备/家庭名称".to_string(), "weather_city" => "天气城市".to_string(),
+        "ai_model" => "AI 模型".to_string(), "ai_thinking_mode" => "思考强度".to_string(), "ai_show_tools" => "显示工具卡".to_string(),
+        "ai_show_thinking" => "显示思考链".to_string(), "ha_url" => "Home Assistant 地址".to_string(), "ha_token" => "HA 令牌".to_string(),
+        "notify_webhook" => "通知 Webhook".to_string(), "notify_email_to" => "通知邮箱".to_string(), "smtp_host" => "SMTP 主机".to_string(),
+        "recording_keep_days" => "录像保留天数".to_string(), "mqtt_host" => "MQTT 主机".to_string(), "mqtt_user" => "MQTT 用户".to_string(),
+        "sms_provider" => "短信服务商".to_string(), "sms_url" => "短信 URL".to_string(), _ => key.to_string(),
     }
 }
 fn tool_group(name: &str) -> &'static str {
