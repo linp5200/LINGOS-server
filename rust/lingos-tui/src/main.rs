@@ -488,7 +488,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let body = Paragraph::new(app.info.join("\n")).wrap(Wrap { trim: false }).scroll((app.info_scroll, 0))
                 .block(Block::default().borders(Borders::ALL).title(format!(" {} · ↑↓ PgUp/PgDn 滚动 · Esc 返回 ", title)));
             f.render_widget(body, chunks[1]);
-            f.render_widget(Paragraph::new("Rust 原型：当前只读；编辑与审批仍需继续迁移").block(Block::default().borders(Borders::ALL)), chunks[2]);
+            f.render_widget(Paragraph::new("Rust 原型：当前只读 · Esc/q 返回 · 鼠标点击页脚返回").block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
         if app.mode == "mcp" {
@@ -672,7 +672,7 @@ fn main() -> io::Result<()> {
                 continue;
             }
             if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
-                if k.code == KeyCode::Esc { app.mode = "apps"; app.message.clear(); }
+                if matches!(k.code, KeyCode::Esc | KeyCode::Char('q')) { app.mode = "apps"; app.message.clear(); app.info_scroll = 0; }
                 if k.code == KeyCode::PageUp || k.code == KeyCode::Up { app.info_scroll = app.info_scroll.saturating_sub(8); }
                 if k.code == KeyCode::PageDown || k.code == KeyCode::Down { app.info_scroll = app.info_scroll.saturating_add(8); }
                 if app.mode == "dsh" {
@@ -799,7 +799,10 @@ fn main() -> io::Result<()> {
                 let cell = ((size.width.saturating_sub(2)) / cols as u16).max(8) as usize;
                 let row = m.row as usize;
                 let col = m.column as usize;
-                if app.mode == "mcp" && row == footer_row {
+                let info_mode = matches!(app.mode, "devices" | "system" | "files" | "scenes" | "security" | "overview" | "dsh");
+                if info_mode && row == footer_row {
+                    app.mode = "apps"; app.info_scroll = 0; app.message.clear();
+                } else if app.mode == "mcp" && row == footer_row {
                     if (1..=8).contains(&col) { app.mcp_decide(true); }
                     else if (11..=18).contains(&col) { app.mcp_decide(false); }
                 } else if row <= 2 && col <= 12 {
