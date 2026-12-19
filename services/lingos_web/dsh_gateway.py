@@ -18,6 +18,7 @@ Environment:
 from __future__ import annotations
 
 import os
+import json
 import re
 import sys
 import uuid
@@ -32,6 +33,16 @@ from ai_prompt import LINGOS_SYSTEM_PROMPT
 class DshGateway:
     def __init__(self, root: Path, harness_factory=None) -> None:
         self.root = Path(root)
+        # Persist the last admin-selected sandbox policy across service restarts
+        # unless the process environment explicitly overrides it.
+        try:
+            policy = json.loads((self.root / "state" / "dsh_sandbox.json").read_text(encoding="utf-8"))
+            if not os.environ.get("LINGOS_DSH_SANDBOX_MODE") and policy.get("mode") in ("read-only", "workspace-write", "danger-full-access"):
+                os.environ["LINGOS_DSH_SANDBOX_MODE"] = str(policy["mode"])
+            if not os.environ.get("LINGOS_DSH_WORKSPACE") and isinstance(policy.get("workspace"), str) and policy["workspace"].startswith("/"):
+                os.environ["LINGOS_DSH_WORKSPACE"] = policy["workspace"]
+        except Exception:
+            pass
         self.enabled = (os.environ.get("LINGOS_DSH_ENABLED", "0") == "1"
                         or os.environ.get("LINGOS_AI_ENGINE", "dsh").lower() == "dsh")
         self.home = os.environ.get("LINGOS_DSH_HOME", "").strip()
@@ -356,6 +367,13 @@ class DshGateway:
         os.environ["LINGOS_DSH_SANDBOX_MODE"] = mode
         if workspace:
             os.environ["LINGOS_DSH_WORKSPACE"] = workspace
+        try:
+            path = self.root / "state" / "dsh_sandbox.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"mode": mode, "workspace": os.environ.get("LINGOS_DSH_WORKSPACE", "")}) + "\n", encoding="utf-8")
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
         self.close()
         return True
 
