@@ -421,6 +421,14 @@ def main(argv: list[str]) -> int:
                 backend = "python"
             else:
                 url = args.url or os.environ.get("LINGOS_URL") or "http://127.0.0.1:" + os.environ.get("LINGOS_WEB_PORT", "8083")
+                from urllib.parse import urlparse
+                parsed = urlparse(url)
+                local = parsed.hostname in ("127.0.0.1", "localhost", "::1")
+                if local and not args.no_start and not port_open(parsed.port or (443 if parsed.scheme == "https" else 80)):
+                    print("lingos: 服务未运行，正在启动…", file=sys.stderr)
+                    rc = start("")
+                    if rc != 0:
+                        die("无法启动 LINGOS 服务；请检查 lingos log", rc)
                 env = os.environ.copy()
                 if args.remote:
                     env["LINGOS_TUI_REMOTE"] = "1"
