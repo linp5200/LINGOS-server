@@ -381,6 +381,8 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("setup-code"); sub.add_parser("pair-code")
     p = sub.add_parser("log"); p.add_argument("-n", type=int, default=80)
     p = sub.add_parser("tui"); p.add_argument("--url", default=None); p.add_argument("--no-start", action="store_true"); p.add_argument("--remote", action="store_true"); p.add_argument("--backend", choices=("python", "rust"), default=None, help="终端前端后端（默认 python；可设 LINGOS_TUI_BACKEND）")
+    p = sub.add_parser("dsh-web"); p.add_argument("args", nargs=argparse.REMAINDER); p.set_defaults(cmd="dsh-web")
+    p = sub.add_parser("dsh-plugin"); p.add_argument("args", nargs=argparse.REMAINDER); p.set_defaults(cmd="dsh-plugin")
     sub.add_parser("version")
     args = parser.parse_args(argv)
     ROOT = Path(args.root)
@@ -421,6 +423,16 @@ def main(argv: list[str]) -> int:
         except Exception as exc:
             die(f"无法加载终端 Shell: {exc}", 1)
         return run_tui(url=args.url, allow_start=not args.no_start, root=str(ROOT), remote=args.remote)
+    if args.cmd in ("dsh-web", "dsh-plugin"):
+        gate = "LINGOS_ENABLE_DSH_WEB" if args.cmd == "dsh-web" else "LINGOS_ENABLE_DSH_PLUGINS"
+        if os.environ.get(gate) != "1":
+            die(f"{gate}=1 未设置；DSH 原前端/插件默认关闭", 1)
+        dsh = ROOT / "state" / "dsh" / "bin" / "dsh"
+        if not dsh.is_file():
+            die(f"DSH runtime 不存在：{dsh}", 1)
+        if args.cmd == "dsh-web":
+            os.execv(str(dsh), [str(dsh), "web"] + list(args.args or []))
+        os.execv(str(dsh), [str(dsh), "plugin", "--profile", "sdk-minimal"] + list(args.args or []))
     if args.cmd == "version": print(version()); return 0
     parser.print_help()
     return 2
