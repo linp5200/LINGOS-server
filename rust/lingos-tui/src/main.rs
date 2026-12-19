@@ -485,7 +485,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
 
 fn main() -> io::Result<()> {
     let base = std::env::args().nth(1).unwrap_or_else(|| "http://127.0.0.1:8083".into());
-    if base == "--version" { println!("lingos-tui {}", env!("CARGO_PKG_VERSION")); return Ok(()); }
+    if base == "--version" { println!("lingos-tui {}", env!("LINGOS_VERSION")); return Ok(()); }
     if base == "--help" {
         println!("用法: lingos-tui [http://host:8083]\n环境: LINGOS_TUI_SESSION_FILE 可覆盖会话文件（默认 /LINGOS/state/tui_session.json）");
         return Ok(());
