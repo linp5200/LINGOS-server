@@ -121,6 +121,10 @@ impl App {
     }
     fn load_ai(&mut self) {
         self.ai_history.clear();
+        if let Ok(v) = self.api.get("/api/dsh/health") {
+            if let Some(m) = v.get("sandbox_mode").and_then(|x| x.as_str()) { self.dsh_mode = m.to_string(); }
+            if let Some(w) = v.get("workspace").and_then(|x| x.as_str()) { self.dsh_workspace = w.to_string(); }
+        }
         if let Ok(v) = self.api.get("/api/settings") {
             if let Some(s) = v.get("settings") {
                 if let Some(m) = s.get("ai_model").and_then(|x| x.as_str()) { self.ai_model = m.to_string(); }
@@ -287,7 +291,10 @@ impl App {
         let text = self.ai_input.trim().to_string();
         if text.is_empty() || self.ai_busy { return; }
         self.ai_input.clear();
-        match self.api.post("/api/chat", serde_json::json!({"text": text, "session_id": self.ai_session, "async": true})) {
+        let mut body = serde_json::json!({"text": text, "session_id": self.ai_session, "async": true});
+        if !self.dsh_mode.is_empty() { body["permission"] = serde_json::Value::String(self.dsh_mode.clone()); }
+        if !self.dsh_workspace.is_empty() { body["workspace"] = serde_json::Value::String(self.dsh_workspace.clone()); }
+        match self.api.post("/api/chat", body) {
             Ok(v) => {
                 if let Some(sid) = v.get("session_id").and_then(|x| x.as_str()) { self.ai_session = sid.to_string(); }
                 let tid = v.get("turn_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
