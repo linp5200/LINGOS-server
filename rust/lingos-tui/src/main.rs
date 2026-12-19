@@ -218,7 +218,7 @@ impl Api {
 }
 
 enum AiUpdate { Progress(Vec<serde_json::Value>), Done(String), Error(String) }
-enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> } }
+enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>) }
 
 struct App { api: Api, mouse_enabled: bool, load_rx: Option<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
@@ -344,10 +344,15 @@ impl App {
     }
     fn load_mcp(&mut self) {
         self.mcp_pending.clear(); self.mcp_selected = 0; self.mcp_offset = 0; self.mcp_confirm = None;
-        if let Ok(v) = self.api.get("/api/mcp/pending") {
-            if let Some(a) = v.get("pending").and_then(|x| x.as_array()) { self.mcp_pending = a.clone(); }
-        }
         self.mode = "mcp";
+        self.message = "加载中…".into();
+        let api = self.api.clone();
+        let (tx, rx) = mpsc::channel();
+        self.load_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = api.get("/api/mcp/pending");
+            let _ = tx.send(LoadUpdate::Mcp(result));
+        });
     }
     fn mcp_decide(&mut self, approve: bool) {
         let Some(m) = self.mcp_pending.get(self.mcp_selected) else { return; };
@@ -389,8 +394,22 @@ impl App {
         if let Some(rx) = &self.load_rx {
             if let Ok(u) = rx.try_recv() { update = Some(u); }
         }
-        let Some(LoadUpdate::Info { mode, result }) = update else { return; };
+        let Some(update) = update else { return; };
         self.load_rx = None;
+        let (mode, result) = match update {
+            LoadUpdate::Info { mode, result } => (mode, result),
+            LoadUpdate::Mcp(result) => {
+                if self.mode != "mcp" { return; }
+                match result {
+                    Ok(v) => {
+                        self.mcp_pending = v.get("pending").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+                        self.message.clear();
+                    }
+                    Err(e) => self.message = format!("读取失败：{e}"),
+                }
+                return;
+            }
+        };
         if self.mode != mode { return; }
         match result {
             Ok(v) => {
