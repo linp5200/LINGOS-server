@@ -218,7 +218,7 @@ impl Api {
 }
 
 enum AiUpdate { Progress(Vec<serde_json::Value>), Done(String), Error(String) }
-enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>) }
+enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String> }, Mcp(Result<serde_json::Value, String>), Ai { dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
 struct App { api: Api, mouse_enabled: bool, load_rx: Option<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
@@ -232,15 +232,36 @@ impl App {
         self.message = format!("{} · {}", self.api.health(), auth);
     }
     fn load_ai(&mut self) {
+        self.mode = "ai";
+        self.message = "加载中…".into();
         self.ai_history.clear();
         self.ai_events.clear();
         self.ai_scroll = 0;
         self.ai_follow = true;
-        if let Ok(v) = self.api.get("/api/dsh/health") {
+        let api = self.api.clone();
+        let index = self.ai_index;
+        let (tx, rx) = mpsc::channel();
+        self.load_rx = Some(rx);
+        std::thread::spawn(move || {
+            let dsh = api.get("/api/dsh/health").ok();
+            let settings = api.get("/api/settings").ok();
+            let sessions = api.get("/api/ai/sessions").ok();
+            let mut sid = String::new();
+            if let Some(arr) = sessions.as_ref().and_then(|v| v.get("sessions")).and_then(|x| x.as_array()) {
+                if let Some(s) = arr.get(index).or_else(|| arr.first()) {
+                    sid = s.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                }
+            }
+            let detail = if sid.is_empty() { None } else { api.get(&format!("/api/ai/sessions/{sid}")).ok() };
+            let _ = tx.send(LoadUpdate::Ai { dsh, settings, sessions, detail, index });
+        });
+    }
+    fn apply_ai_data(&mut self, dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize) {
+        if let Some(v) = dsh {
             if let Some(m) = v.get("sandbox_mode").and_then(|x| x.as_str()) { self.dsh_mode = m.to_string(); }
             if let Some(w) = v.get("workspace").and_then(|x| x.as_str()) { self.dsh_workspace = w.to_string(); }
         }
-        if let Ok(v) = self.api.get("/api/settings") {
+        if let Some(v) = settings {
             if let Some(s) = v.get("settings") {
                 if let Some(m) = s.get("ai_model").and_then(|x| x.as_str()) { self.ai_model = m.to_string(); }
                 if let Some(t) = s.get("ai_thinking_mode").and_then(|x| x.as_str()) { self.ai_thinking = t.to_string(); }
@@ -249,11 +270,12 @@ impl App {
             }
         }
         let mut sid = String::new();
-        if let Ok(v) = self.api.get("/api/ai/sessions") {
+        if let Some(v) = sessions {
             if let Some(arr) = v.get("sessions").and_then(|x| x.as_array()) {
                 self.ai_sessions = arr.iter().map(|s| (
                     s.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                     s.get("title").and_then(|x| x.as_str()).unwrap_or("未命名").to_string())).collect();
+                self.ai_index = index;
                 if self.ai_index >= arr.len() { self.ai_index = 0; }
                 if let Some(s) = arr.get(self.ai_index) {
                     sid = s.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -261,21 +283,23 @@ impl App {
                 }
             }
         }
-        self.ai_session = sid.clone();
-        if !sid.is_empty() {
-            if let Ok(v) = self.api.get(&format!("/api/ai/sessions/{sid}")) {
-                if let Some(msgs) = v.get("session").and_then(|s| s.get("messages")).and_then(|m| m.as_array()) {
-                    let mut pending = String::new();
-                    for m in msgs {
-                        let role = m.get("role").and_then(|x| x.as_str()).unwrap_or("");
-                        let text = m.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                        if role == "user" { pending = text; }
-                        else if role == "assistant" { if let Some(ev) = m.get("events").and_then(|e| e.as_array()) { self.ai_events = ev.clone(); } self.ai_history.push((std::mem::take(&mut pending), text)); }
-                    }
+        self.ai_session = sid;
+        self.ai_history.clear();
+        self.ai_events.clear();
+        if let Some(v) = detail {
+            if let Some(msgs) = v.get("session").and_then(|s| s.get("messages")).and_then(|m| m.as_array()) {
+                let mut pending = String::new();
+                for m in msgs {
+                    let role = m.get("role").and_then(|x| x.as_str()).unwrap_or("");
+                    let text = m.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    if role == "user" { pending = text; }
+                    else if role == "assistant" { if let Some(ev) = m.get("events").and_then(|e| e.as_array()) { self.ai_events = ev.clone(); } self.ai_history.push((std::mem::take(&mut pending), text)); }
                 }
             }
+        } else if !self.ai_session.is_empty() {
+            self.message = "会话加载失败".into();
         }
-        self.mode = "ai";
+        if !self.ai_session.is_empty() && self.ai_history.is_empty() && self.message == "加载中…" { self.message.clear(); }
     }
     fn delete_session(&mut self) {
         if !self.confirm_delete {
@@ -398,6 +422,10 @@ impl App {
         self.load_rx = None;
         let (mode, result) = match update {
             LoadUpdate::Info { mode, result } => (mode, result),
+            LoadUpdate::Ai { dsh, settings, sessions, detail, index } => {
+                if self.mode == "ai" { self.apply_ai_data(dsh, settings, sessions, detail, index); }
+                return;
+            }
             LoadUpdate::Mcp(result) => {
                 if self.mode != "mcp" { return; }
                 match result {
