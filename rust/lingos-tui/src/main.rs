@@ -17,6 +17,16 @@ use crossterm::{
 fn session_file() -> String {
     std::env::var("LINGOS_TUI_SESSION_FILE").unwrap_or_else(|_| "/LINGOS/state/tui_session.json".into())
 }
+fn tool_group(name: &str) -> &'static str {
+    let n = name.to_lowercase();
+    if n.contains("camera") || n.contains("look") || n.contains("alert") { "视觉" }
+    else if n.contains("audio") || n.contains("listen") { "听觉" }
+    else if n.contains("device") || n.contains("scene") || n.contains("move") { "设备" }
+    else if n.contains("security") || n.contains("acl") { "安全" }
+    else if n.contains("event") { "事件" }
+    else if n.contains("system") || n.contains("health") || n.contains("diagnostic") { "系统" }
+    else { "通用" }
+}
 fn icon(name: &str) -> &'static str {
     match name { "概览" => "⌂", "设备" => "◉", "文件" => "▤", "安全" => "⛨",
         "场景" => "✦", "AI 助手" | "AI" => "✧", "系统" => "⚙", "MCP" => "⇄", "设置" => "☰", _ => "▣" }
@@ -110,10 +120,10 @@ enum AiUpdate { Progress(Vec<serde_json::Value>), Done(String), Error(String) }
 
 struct App { api: Api, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, session_filter: String, session_searching: bool, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, session_filter: String, session_searching: bool, ai_scroll: u16, info_scroll: u16, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
 impl App {
     fn new(api: Api) -> Self { Self { api, ai_busy: false, ai_rx: None, ai_pending_text: String::new(), apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, session_filter: String::new(), session_searching: false, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, session_filter: String::new(), session_searching: false, ai_scroll: 0, info_scroll: 0, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -399,7 +409,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                             ev.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string()
                         };
                         if text.is_empty() || kind == "delta" { continue; }
-                        let label = match kind { "delta_reasoning" | "reasoning" => "[思考]", "why" => "[说明]", "tool" => "[工具]", "tool_result" => "[完成]", _ => "" };
+                        let label = match kind { "delta_reasoning" | "reasoning" => "[思考]".to_string(), "why" => "[说明]".to_string(), "tool" => format!("[工具·{}]", tool_group(ev.get("tool").and_then(|x| x.as_str()).unwrap_or(""))), "tool_result" => format!("[完成·{}]", tool_group(ev.get("tool").and_then(|x| x.as_str()).unwrap_or(""))), _ => String::new() };
                         if !label.is_empty() { lines.push(Line::styled(format!("{} {}", label, text.chars().take(100).collect::<String>()), Style::default().fg(Color::DarkGray))); }
                     }
                 }
@@ -422,12 +432,15 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                         if why.is_empty() { format!("{} {}", tool, args) } else { format!("{} 说明：{} 参数 {}", tool, why, args) }
                     } else { ev.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string() };
                     if text.is_empty() || kind == "delta" { continue; }
-                    let label = match kind { "delta_reasoning" | "reasoning" => "[思考]", "why" => "[说明]", "tool" => "[工具]", "tool_result" => "[完成]", _ => "" };
+                    let label = match kind { "delta_reasoning" | "reasoning" => "[思考]".to_string(), "why" => "[说明]".to_string(), "tool" => format!("[工具·{}]", tool_group(ev.get("tool").and_then(|x| x.as_str()).unwrap_or(""))), "tool_result" => format!("[完成·{}]", tool_group(ev.get("tool").and_then(|x| x.as_str()).unwrap_or(""))), _ => String::new() };
                     if !label.is_empty() { lines.push(Line::styled(format!("{} {}", label, text.chars().take(100).collect::<String>()), Style::default().fg(Color::DarkGray))); }
                 }
                 lines.push(Line::styled("AI（生成中）…", Style::default().fg(Color::DarkGray)));
             }
-            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" AI 对话 · Rust 原型 "));
+            let visible = chunks[1].height.saturating_sub(2) as usize;
+            let max_scroll = lines.len().saturating_sub(visible) as u16;
+            app.ai_scroll = app.ai_scroll.min(max_scroll);
+            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((app.ai_scroll, 0)).block(Block::default().borders(Borders::ALL).title(" AI 对话 · Rust 原型 "));
             f.render_widget(body, chunks[1]);
             let input = Paragraph::new(format!("› {}", app.ai_input)).wrap(Wrap { trim: false })
                 .block(Block::default().borders(Borders::ALL).title(" 输入 · Enter 发送 · Esc 返回 "));
@@ -468,8 +481,8 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         }
         if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
             let title = match app.mode { "devices" => "设备（只读原型）", "system" => "系统诊断（只读原型）", "files" => "文件（只读原型）", "scenes" => "场景（只读原型）", "security" => "安全（只读原型）", _ => "概览（只读原型）" };
-            let body = Paragraph::new(app.info.join("\n")).wrap(Wrap { trim: false })
-                .block(Block::default().borders(Borders::ALL).title(format!(" {} · Esc 返回 ", title)));
+            let body = Paragraph::new(app.info.join("\n")).wrap(Wrap { trim: false }).scroll((app.info_scroll, 0))
+                .block(Block::default().borders(Borders::ALL).title(format!(" {} · ↑↓ PgUp/PgDn 滚动 · Esc 返回 ", title)));
             f.render_widget(body, chunks[1]);
             f.render_widget(Paragraph::new("Rust 原型：当前只读；编辑与审批仍需继续迁移").block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
@@ -656,6 +669,8 @@ fn main() -> io::Result<()> {
             }
             if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
                 if k.code == KeyCode::Esc { app.mode = "apps"; app.message.clear(); }
+                if k.code == KeyCode::PageUp || k.code == KeyCode::Up { app.info_scroll = app.info_scroll.saturating_sub(8); }
+                if k.code == KeyCode::PageDown || k.code == KeyCode::Down { app.info_scroll = app.info_scroll.saturating_add(8); }
                 if app.mode == "dsh" {
                     let mode = match k.code { KeyCode::Char('1') => "read-only", KeyCode::Char('2') => "workspace-write", KeyCode::Char('3') => "danger-full-access", _ => "" };
                     if !mode.is_empty() {
@@ -733,6 +748,11 @@ fn main() -> io::Result<()> {
                 }
                 match k.code {
                     KeyCode::Esc => { app.mode = "apps"; app.message.clear(); }
+                    KeyCode::PageUp => app.ai_scroll = app.ai_scroll.saturating_sub(8),
+                    KeyCode::PageDown => app.ai_scroll = app.ai_scroll.saturating_add(8),
+                    KeyCode::Up => app.ai_scroll = app.ai_scroll.saturating_sub(1),
+                    KeyCode::Down => app.ai_scroll = app.ai_scroll.saturating_add(1),
+                    KeyCode::Home => app.ai_scroll = 0,
                     KeyCode::Enter => app.send_ai(),
                     KeyCode::Char('n') if k.modifiers.contains(KeyModifiers::CONTROL) => app.new_session(),
                     KeyCode::Char('s') if k.modifiers.contains(KeyModifiers::CONTROL) => app.switch_session(),
@@ -761,6 +781,11 @@ fn main() -> io::Result<()> {
             }
             },
             Event::Mouse(m) => {
+            match m.kind {
+                MouseEventKind::ScrollUp => { if app.mode == "ai" { app.ai_scroll = app.ai_scroll.saturating_sub(3); } else { app.info_scroll = app.info_scroll.saturating_sub(3); } }
+                MouseEventKind::ScrollDown => { if app.mode == "ai" { app.ai_scroll = app.ai_scroll.saturating_add(3); } else { app.info_scroll = app.info_scroll.saturating_add(3); } }
+                _ => {}
+            }
             if let MouseEventKind::Down(MouseButton::Left) = m.kind {
                 let size = terminal.size().unwrap_or_default();
                 let cols = if size.width >= 72 { 3 } else { 2 } as usize;
@@ -771,7 +796,7 @@ fn main() -> io::Result<()> {
                 let col = m.column as usize;
                 if row <= 2 && col <= 12 {
                     app.load_info("/api/dsh/health", "dsh");
-                } else if row >= body_y && col >= body_x {
+                } else if app.mode == "apps" && row >= body_y && col >= body_x {
                     let grid_row = (row - body_y) / 2;
                     let grid_col = (col - body_x) / cell;
                     let idx = grid_row * cols + grid_col;
