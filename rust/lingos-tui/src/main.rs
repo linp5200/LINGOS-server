@@ -237,13 +237,13 @@ impl Api {
 
 enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String), Error(String) }
 enum ConfigRollback { Model(String), Thinking(String), Tools(bool), ThinkingShow(bool) }
-enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String>, gen: u64 }, Mcp(Result<serde_json::Value, String>, u64), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Refresh { apps: Vec<String>, health: String, authed: bool, gen: u64 }, Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>, u64), SessionDelete(Result<serde_json::Value, String>, u64), SessionRename(Result<serde_json::Value, String>, String, u64), Ai { gen: u64, dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
+enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String>, gen: u64 }, Mcp(Result<serde_json::Value, String>, u64), AppCenter(Option<serde_json::Value>), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Refresh { apps: Vec<String>, health: String, authed: bool, gen: u64 }, Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>, u64), SessionDelete(Result<serde_json::Value, String>, u64), SessionRename(Result<serde_json::Value, String>, String, u64), Ai { gen: u64, dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
-struct App { api: Api, mouse_enabled: bool, launcher_page: usize, tick: u64, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, sandbox_busy: bool, mcp_action_busy: bool, info_gen: u64, mcp_gen: u64, apps: Vec<String>, selected: usize, message: String, cols: usize,
+struct App { api: Api, mouse_enabled: bool, launcher_page: usize, tick: u64, apps_meta: Vec<serde_json::Value>, appcenter_selected: usize, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, sandbox_busy: bool, mcp_action_busy: bool, info_gen: u64, mcp_gen: u64, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
     ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, mcp_offset: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_offset: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, sessions_offset: usize, session_filter: String, session_searching: bool, ai_scroll: u16, ai_follow: bool, info_scroll: u16, mcp_confirm: Option<bool>, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
 impl App {
-    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, launcher_page: 0, tick: 0, loads: Vec::new(), ai_busy: false, ai_rx: None, ai_pending_text: String::new(), ai_turn_session: String::new(), ai_load_gen: 0, ai_loading: false, config_busy: false, settings_saving: false, refresh_gen: 0, session_gen: 0, sandbox_busy: false, mcp_action_busy: false, info_gen: 0, mcp_gen: 0, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
+    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, launcher_page: 0, tick: 0, apps_meta: Vec::new(), appcenter_selected: 0, loads: Vec::new(), ai_busy: false, ai_rx: None, ai_pending_text: String::new(), ai_turn_session: String::new(), ai_load_gen: 0, ai_loading: false, config_busy: false, settings_saving: false, refresh_gen: 0, session_gen: 0, sandbox_busy: false, mcp_action_busy: false, info_gen: 0, mcp_gen: 0, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
         mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, mcp_offset: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_offset: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, sessions_offset: 0, session_filter: String::new(), session_searching: false, ai_scroll: 0, ai_follow: true, info_scroll: 0, mcp_confirm: None, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
@@ -418,6 +418,14 @@ impl App {
         self.load_ai();
         self.message = format!("切换到会话：{}", self.ai_title);
     }
+    fn load_appcenter(&mut self) {
+        self.mode = "appcenter";
+        self.message = "加载应用中心…".into();
+        let api = self.api.clone();
+        let (tx, rx) = mpsc::channel();
+        self.loads.push(rx);
+        std::thread::spawn(move || { let v = api.get("/api/apps").ok(); let _ = tx.send(LoadUpdate::AppCenter(v)); });
+    }
     fn load_mcp(&mut self) {
         self.mcp_pending.clear(); self.mcp_selected = 0; self.mcp_offset = 0; self.mcp_confirm = None;
         self.mode = "mcp";
@@ -572,6 +580,12 @@ impl App {
                         self.message = format!("保存失败：{e}");
                     }
                 }
+                return;
+            }
+            LoadUpdate::AppCenter(v) => {
+                if let Some(v) = v { self.apps_meta = v.get("apps").and_then(|x| x.as_array()).cloned().unwrap_or_default(); }
+                self.appcenter_selected = self.appcenter_selected.min(self.apps_meta.len().saturating_sub(1));
+                self.message.clear();
                 return;
             }
             LoadUpdate::Info { mode, result, gen } => { if gen != self.info_gen { return; } (mode, result) },
@@ -912,6 +926,28 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             f.render_widget(footer, chunks[2]);
             return;
         }
+        if app.mode == "appcenter" {
+            let mut lines: Vec<Line> = Vec::new();
+            lines.push(Line::styled("已安装应用", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+            for (i, a) in app.apps_meta.iter().enumerate() {
+                let name = a.get("name").and_then(|x| x.as_str()).unwrap_or("应用");
+                let kind = a.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+                let enabled = a.get("enabled").and_then(|x| x.as_bool()).unwrap_or(true);
+                let builtin = a.get("builtin").and_then(|x| x.as_bool()).unwrap_or(false);
+                let mark = if i == app.appcenter_selected { "▍" } else { " " };
+                let tag = if builtin { "内置" } else if kind == "plugin" { "本地/插件" } else { kind };
+                let line = clip_display(&format!("{mark} {}  [{}] {}", name, tag, if enabled { "已启用" } else { "已停用" }), chunks[1].width.saturating_sub(2) as usize);
+                lines.push(Line::styled(line, if i == app.appcenter_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
+            }
+            lines.push(Line::raw(""));
+            lines.push(Line::styled("在线商店：待接入应用目录", Style::default().fg(Color::DarkGray)));
+            if lines.len() == 1 { lines.push(Line::raw("暂无应用")); }
+            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 应用中心 · ↑↓ 选择 · Esc 返回 "));
+            f.render_widget(body, chunks[1]);
+            let footer = if app.message.is_empty() { " 本地导入/在线商店安装将在目录接口就绪后启用".to_string() } else { format!("状态：{}", app.message) };
+            f.render_widget(Paragraph::new(footer).block(Block::default().borders(Borders::ALL)), chunks[2]);
+            return;
+        }
         let rows = ((chunks[1].height.saturating_sub(2) / 2).saturating_sub(1)).clamp(2, 4) as usize;
         let page_size = app.cols * rows;
         let pages = app.apps.len().saturating_sub(1) / page_size + 1;
@@ -941,7 +977,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         let body = Paragraph::new(lines).wrap(Wrap { trim: false })
             .block(Block::default().borders(Borders::ALL).title(title));
         f.render_widget(body, chunks[1]);
-        let footer = Paragraph::new(format!(" [? 帮助]  [w 工作区/权限]  {}  ↑↓←→ 选择 · Enter 打开 · PgUp/PgDn 翻页", app.message)).wrap(Wrap { trim: true })
+        let footer = Paragraph::new(format!(" [? 帮助] [w 工作区/权限] [a 应用中心]  {}  ↑↓←→ 选择 · Enter 打开 · PgUp/PgDn 翻页", app.message)).wrap(Wrap { trim: true })
             .block(Block::default().borders(Borders::ALL).title(" 状态 "));
         f.render_widget(footer, chunks[2]);
     }).ok();
@@ -1191,6 +1227,15 @@ fn main() -> io::Result<()> {
                 }
                 continue;
             }
+            if app.mode == "appcenter" {
+                match k.code {
+                    KeyCode::Esc | KeyCode::Char('q') => { app.mode = "apps"; app.message.clear(); }
+                    KeyCode::Up | KeyCode::Char('k') => app.appcenter_selected = app.appcenter_selected.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') => app.appcenter_selected = (app.appcenter_selected + 1).min(app.apps_meta.len().saturating_sub(1)),
+                    _ => {}
+                }
+                continue;
+            }
             if app.mode == "mcp" {
                 if app.mcp_editing {
                     match k.code {
@@ -1318,6 +1363,7 @@ fn main() -> io::Result<()> {
                 KeyCode::PageUp => { app.selected = app.selected.saturating_sub(app.cols * 4); }
                 KeyCode::Enter => app.open(app.selected),
                 KeyCode::Char('w') => app.load_info("/api/dsh/health", "dsh"),
+                KeyCode::Char('a') => app.load_appcenter(),
                 KeyCode::Char('?') | KeyCode::Char('h') => app.mode = "help",
                 _ => {}
             }
@@ -1349,7 +1395,8 @@ fn main() -> io::Result<()> {
                 if !modal {
                 if app.mode == "apps" && row == footer_row {
                     if (1..=8).contains(&col) { app.mode = "help"; }
-                    else if (11..=26).contains(&col) { app.load_info("/api/dsh/health", "dsh"); }
+                    else if (11..=27).contains(&col) { app.load_info("/api/dsh/health", "dsh"); }
+                    else if (29..=42).contains(&col) { app.load_appcenter(); }
                 } else if info_mode && row == footer_row {
                     app.mode = "apps"; app.info_scroll = 0; app.message.clear();
                 } else if app.mode == "mcp" && row == footer_row {
