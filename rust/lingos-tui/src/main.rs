@@ -981,10 +981,10 @@ fn main() -> io::Result<()> {
             println!("\n=== LINGOS 首次配置（Rust TUI）===");
             let mut done = false;
             for _ in 0..3 {
-                let language = ask("语言 zh/en", settings.and_then(|s| s.get("language")).and_then(|x| x.as_str()).unwrap_or("zh"));
-                let display = ask("设备/家庭名称", settings.and_then(|s| s.get("display_name")).and_then(|x| x.as_str()).unwrap_or("LINGOS"));
-                let level = ask("安全等级 L0-L4", sec.and_then(|s| s.get("level")).and_then(|x| x.as_str()).unwrap_or("L1"));
-                let city = ask("天气城市", settings.and_then(|s| s.get("weather_city")).and_then(|x| x.as_str()).unwrap_or("Shanghai"));
+                let language = ask("语言 zh/en", settings.and_then(|s| s.get("language")).and_then(|x| x.as_str()).filter(|s| !s.is_empty()).unwrap_or("zh"));
+                let display = ask("设备/家庭名称", settings.and_then(|s| s.get("display_name")).and_then(|x| x.as_str()).filter(|s| !s.is_empty()).unwrap_or("LINGOS"));
+                let level = ask("安全等级 L0-L4", sec.and_then(|s| s.get("level")).and_then(|x| x.as_str()).filter(|s| !s.is_empty()).unwrap_or("L1"));
+                let city = ask("天气城市", settings.and_then(|s| s.get("weather_city")).and_then(|x| x.as_str()).filter(|s| !s.is_empty()).unwrap_or("Shanghai"));
                 if !matches!(language.as_str(), "zh" | "en") || !matches!(level.as_str(), "L0" | "L1" | "L2" | "L3" | "L4") || city.trim().is_empty() || display.trim().is_empty() || display.chars().count() > 64 {
                     eprintln!("配置无效：语言只能是 zh/en，安全等级 L0-L4，名称/城市不能为空");
                     continue;
