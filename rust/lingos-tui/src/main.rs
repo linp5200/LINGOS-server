@@ -342,11 +342,11 @@ impl App {
         });
     }
     fn save_config_async(&mut self, body: serde_json::Value, success: String, rollback: ConfigRollback) {
+        if self.config_busy { return; }
+        self.config_busy = true;
         let api = self.api.clone();
         let (tx, rx) = mpsc::channel();
         self.loads.push(rx);
-        if self.config_busy { return; }
-        self.config_busy = true;
         self.message = "保存配置中…".into();
         std::thread::spawn(move || {
             let result = api.post("/api/settings", body);
@@ -354,16 +354,19 @@ impl App {
         });
     }
     fn toggle_tools(&mut self) {
+        if self.config_busy { self.message = "配置保存中，请稍候".into(); return; }
         let old = self.ai_show_tools;
         self.ai_show_tools = !old;
         self.save_config_async(serde_json::json!({"ai_show_tools": if self.ai_show_tools { "1" } else { "0" }}), format!("工具显示：{}", if self.ai_show_tools { "开" } else { "关" }), ConfigRollback::Tools(old));
     }
     fn toggle_thinking(&mut self) {
+        if self.config_busy { self.message = "配置保存中，请稍候".into(); return; }
         let old = self.ai_show_thinking;
         self.ai_show_thinking = !old;
         self.save_config_async(serde_json::json!({"ai_show_thinking": if self.ai_show_thinking { "1" } else { "0" }}), format!("思考链显示：{}", if self.ai_show_thinking { "开" } else { "关" }), ConfigRollback::ThinkingShow(old));
     }
     fn cycle_model(&mut self) {
+        if self.config_busy { self.message = "配置保存中，请稍候".into(); return; }
         let old = self.ai_model.clone();
         self.ai_model = if self.ai_model == "deepseek-v4-flash" { "deepseek-v4-pro".into() } else { "deepseek-v4-flash".into() };
         self.save_config_async(serde_json::json!({"ai_model": self.ai_model}), format!("模型：{}", self.ai_model), ConfigRollback::Model(old));
@@ -377,6 +380,7 @@ impl App {
     }
     fn new_session(&mut self) {
         self.ai_busy = false; self.ai_rx = None; self.ai_pending_text.clear(); self.ai_turn_session.clear();
+        self.ai_load_gen = self.ai_load_gen.wrapping_add(1); self.ai_loading = false;
         let api = self.api.clone();
         self.message = "新建会话中…".into();
         let (tx, rx) = mpsc::channel();
