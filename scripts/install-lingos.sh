@@ -342,18 +342,23 @@ fi
 if [ "${DSH_REUSED:-0}" != "1" ] && ! dsh_existing_ok "$DSH_VER"; then
   die "DSH ${DSH_VER} 安装后不可用；请检查 npm/Node 或使用 DSH 预构建 runtime"
 fi
-RUST_URL="$(python3 - "$MANIFEST" "$ARCH" <<'PY'
+RUST_META="$(python3 - "$MANIFEST" "$ARCH" <<'PY'
 import json,sys
 m=json.load(open(sys.argv[1])).get('rust_tui',{}).get(sys.argv[2],{})
-print(m.get('url',''))
+print(m.get('url',''), m.get('sha256',''))
 PY
 )"
+RUST_URL="${RUST_META%% *}"; RUST_SHA="${RUST_META#* }"
 if [ -n "$RUST_URL" ]; then
   RUST_ASSET="$TMP/lingos-tui-$ARCH"
   fetch "$RUST_URL" "$RUST_ASSET" || log "警告：Rust TUI 下载失败，保留 Python TUI"
   if [ -s "$RUST_ASSET" ]; then
-    install -m 0755 "$RUST_ASSET" "$ROOT/bin/lingos-tui"
-    log "Rust TUI 已安装：$ROOT/bin/lingos-tui"
+    if [ -n "$RUST_SHA" ] && [ "$(sha256sum "$RUST_ASSET" | awk '{print $1}')" != "$RUST_SHA" ]; then
+      log "警告：Rust TUI SHA256 不匹配，跳过安装"
+    else
+      install -m 0755 "$RUST_ASSET" "$ROOT/bin/lingos-tui"
+      log "Rust TUI 已安装：$ROOT/bin/lingos-tui"
+    fi
   fi
 fi
 if [ -f "$ROOT/patch_dsh_stream.py" ]; then
