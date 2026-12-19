@@ -1,1 +1,5 @@
-{"apps": []}
+{"apps": [
+  {"id": "quick-overview", "name": "概览快捷", "version": "1.0.0", "description": "一键打开概览", "entry": "", "tui_page": "overview", "enabled": true},
+  {"id": "quick-devices", "name": "设备快捷", "version": "1.0.0", "description": "一键打开设备", "entry": "", "tui_page": "devices", "enabled": true},
+  {"id": "quick-security", "name": "安全快捷", "version": "1.0.0", "description": "一键打开安全", "entry": "", "tui_page": "security", "enabled": true}
+]}
