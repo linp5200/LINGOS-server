@@ -421,7 +421,11 @@ def main(argv: list[str]) -> int:
                 backend = "python"
             else:
                 url = args.url or os.environ.get("LINGOS_URL") or "http://127.0.0.1:" + os.environ.get("LINGOS_WEB_PORT", "8083")
-                os.execv(str(binary), [str(binary), url])
+                env = os.environ.copy()
+                if args.remote:
+                    env["LINGOS_TUI_REMOTE"] = "1"
+                env.setdefault("LINGOS_TUI_SETUP_CODE_FILE", str(ROOT / "run" / "setup_code"))
+                os.execve(str(binary), [str(binary), url], env)
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         try:
             from lingos_tui import run_tui

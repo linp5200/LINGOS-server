@@ -408,6 +408,7 @@ dependencies = [
  "crossterm 0.27.0",
  "ratatui",
  "serde_json",
+ "unicode-width",
  "ureq",
 ]
 
