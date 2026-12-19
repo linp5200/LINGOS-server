@@ -77,7 +77,7 @@ def pids() -> list[int]:
             continue
         if not raw:
             continue
-        is_bin = raw.startswith(root + "/bin/")
+        is_bin = raw.startswith(root + "/bin/") and not raw.startswith(root + "/bin/lingos-tui")
         is_web = (raw.startswith(root + "/state/") or raw.startswith(root + "/python/")) and \
                  f"{root}/share/lingos_web/server.py" in raw
         if is_bin or is_web:
