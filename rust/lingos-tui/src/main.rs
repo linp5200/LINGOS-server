@@ -72,14 +72,17 @@ fn is_secret_key(key: &str) -> bool {
     ["token", "pass", "secret", "key", "webhook", "url", "email", "miio_devices"].iter().any(|x| k.contains(x))
 }
 
-fn validate_base(base: &str) -> Result<(), String> {
-    let b = base.trim_end_matches('/');
-    if b.starts_with("https://") { return Ok(()); }
-    if let Some(rest) = b.strip_prefix("http://") {
-        let host = rest.split('/').next().unwrap_or("").split('@').last().unwrap_or("").split(':').next().unwrap_or("");
-        if matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]") { return Ok(()); }
+fn validate_base(base: &str) -> Result<String, String> {
+    let parsed = url::Url::parse(base).map_err(|e| format!("服务地址无效：{e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") { return Err("服务地址必须使用 http 或 https".into()); }
+    if !parsed.username().is_empty() || parsed.password().is_some() { return Err("服务地址不能包含用户名或密码".into()); }
+    if parsed.scheme() == "http" {
+        let host = parsed.host_str().unwrap_or("");
+        if !matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]") {
+            return Err("拒绝向非本机明文 HTTP 提交登录凭据；请使用 https:// 或本机 http://127.0.0.1".into());
+        }
     }
-    Err("拒绝向非本机明文 HTTP 提交登录凭据；请使用 https:// 或本机 http://127.0.0.1".into())
+    Ok(parsed.to_string().trim_end_matches('/').to_string())
 }
 
 fn session_file() -> String {
@@ -205,12 +208,12 @@ impl Api {
 
 enum AiUpdate { Progress(Vec<serde_json::Value>), Done(String), Error(String) }
 
-struct App { api: Api, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
+struct App { api: Api, mouse_enabled: bool, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
-    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, session_filter: String, session_searching: bool, ai_scroll: u16, ai_follow: bool, info_scroll: u16, mcp_confirm: Option<bool>, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
+    ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_offset: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, sessions_offset: usize, session_filter: String, session_searching: bool, ai_scroll: u16, ai_follow: bool, info_scroll: u16, mcp_confirm: Option<bool>, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
 impl App {
-    fn new(api: Api) -> Self { Self { api, ai_busy: false, ai_rx: None, ai_pending_text: String::new(), apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
-        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, session_filter: String::new(), session_searching: false, ai_scroll: 0, ai_follow: true, info_scroll: 0, mcp_confirm: None, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
+    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, ai_busy: false, ai_rx: None, ai_pending_text: String::new(), apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
+        mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_offset: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, sessions_offset: 0, session_filter: String::new(), session_searching: false, ai_scroll: 0, ai_follow: true, info_scroll: 0, mcp_confirm: None, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
         let auth = if self.api.authed() { "已登录（复用会话）" } else { "未登录（需先登录）" };
@@ -328,7 +331,7 @@ impl App {
         self.message = format!("切换到会话：{}", self.ai_title);
     }
     fn load_mcp(&mut self) {
-        self.mcp_pending.clear(); self.mcp_selected = 0;
+        self.mcp_pending.clear(); self.mcp_selected = 0; self.mcp_confirm = None;
         if let Ok(v) = self.api.get("/api/mcp/pending") {
             if let Some(a) = v.get("pending").and_then(|x| x.as_array()) { self.mcp_pending = a.clone(); }
         }
@@ -469,7 +472,11 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let mut lines: Vec<Line> = Vec::new();
             let filter = app.session_filter.to_lowercase();
             let shown: Vec<&(String, String)> = app.ai_sessions.iter().filter(|(_, t)| filter.is_empty() || t.to_lowercase().contains(&filter)).collect();
-            for (i, (_, title)) in shown.iter().enumerate() {
+            let visible = chunks[1].height.saturating_sub(2) as usize;
+            if app.sessions_selected < app.sessions_offset { app.sessions_offset = app.sessions_selected; }
+            if app.sessions_selected >= app.sessions_offset + visible { app.sessions_offset = app.sessions_selected + 1 - visible.max(1); }
+            if app.sessions_offset + visible > shown.len() { app.sessions_offset = shown.len().saturating_sub(visible); }
+            for (i, (_, title)) in shown.iter().enumerate().skip(app.sessions_offset).take(visible) {
                 let mark = if i == app.sessions_selected { "▍" } else { " " };
                 let title = clip_display(&format!("{mark}{title}"), chunks[1].width.saturating_sub(2) as usize);
                 lines.push(Line::styled(title, if i == app.sessions_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
@@ -556,50 +563,61 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             if app.ai_follow { app.ai_scroll = max_scroll; } else { app.ai_scroll = app.ai_scroll.min(max_scroll); }
             let body = Paragraph::new(wrapped).scroll((app.ai_scroll, 0)).block(Block::default().borders(Borders::ALL).title(" AI 对话 · Rust 原型 "));
             f.render_widget(body, chunks[1]);
-            let input = Paragraph::new(format!("› {}                                        [发送]", app.ai_input)).wrap(Wrap { trim: false })
-                .block(Block::default().borders(Borders::ALL).title(" 输入 · Enter 发送 · 点击右侧[发送] · Esc 返回 "));
+            let input_width = chunks[2].width.saturating_sub(2) as usize;
+            let btn = "[发送]";
+            let left_text = format!("› {}", app.ai_input);
+            let pad = input_width.saturating_sub(display_width(&left_text) + display_width(btn));
+            let input_line = Line::from(vec![Span::raw(left_text), Span::raw(" ".repeat(pad)), Span::styled(btn, Style::default().fg(Color::Cyan))]);
+            let input = Paragraph::new(input_line).block(Block::default().borders(Borders::ALL).title(" 输入 · Enter 发送 · 点击右侧[发送] · Esc 返回 "));
             f.render_widget(input, chunks[2]);
             return;
         }
         if app.mode == "help" {
-            let body = Paragraph::new("方向键 / j k：选择\nEnter：打开当前 App\n鼠标：点击 App、点击左上角查看工作区/权限\nq：退出\nr：刷新\nw：工作区/权限页\n?：关闭帮助\n\nAI 页面：Ctrl-N 新会话 · Ctrl-L 会话列表 · Ctrl-S 切换\nCtrl-R 重命名 · Ctrl-D 删除 · Ctrl-O 模型 · Ctrl-T 思考\nCtrl-E 工具显示 · Ctrl-H 思考链显示 · g 输入 root key\nEsc 返回\n\nPython TUI：./lingos tui --backend python 或 LINGOS_TUI_BACKEND=python").wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 帮助 · Esc / ? 返回 "));
+            let body = Paragraph::new("方向键 / j k：选择\nEnter：打开当前 App\n鼠标：点击 App、点击左上角查看工作区/权限\nq：退出\nr：刷新\nw：工作区/权限页\nM：开关鼠标捕获（关闭后可拖选复制）\n?：关闭帮助\n\nAI 页面：Ctrl-N 新会话 · Ctrl-L 会话列表 · Ctrl-S 切换\nCtrl-R 重命名 · Ctrl-D 删除 · Ctrl-O 模型 · Ctrl-T 思考\nCtrl-E 工具显示 · Ctrl-H 思考链显示 · g 输入 root key\nEsc 返回\n\nPython TUI：./lingos tui --backend python 或 LINGOS_TUI_BACKEND=python").wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 帮助 · Esc / ? 返回 "));
             f.render_widget(body, chunks[1]);
             f.render_widget(Paragraph::new("Rust TUI 原型").block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
         if app.mode == "settings" {
             let mut lines: Vec<Line> = Vec::new();
-            for (i, (k, v)) in app.settings_items.iter().enumerate() {
+            let visible = chunks[1].height.saturating_sub(2) as usize;
+            if app.settings_selected < app.settings_offset { app.settings_offset = app.settings_selected; }
+            if app.settings_selected >= app.settings_offset + visible { app.settings_offset = app.settings_selected + 1 - visible.max(1); }
+            if app.settings_offset + visible > app.settings_items.len() { app.settings_offset = app.settings_items.len().saturating_sub(visible); }
+            for (i, (k, v)) in app.settings_items.iter().enumerate().skip(app.settings_offset).take(visible) {
                 let mark = if i == app.settings_selected { "▍" } else { " " };
                 let shown = if is_secret_key(k) { "***".to_string() } else { clip_display(v, chunks[1].width.saturating_sub(20) as usize) };
                 let line = clip_display(&format!("{mark}{} [{k}] = {shown}", setting_label(k)), chunks[1].width.saturating_sub(2) as usize);
                 lines.push(Line::styled(line, if i == app.settings_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
             }
-            if app.settings_editing {
+            if lines.is_empty() { lines.push(Line::raw(if app.info.is_empty() { "没有可读取的设置项".to_string() } else { app.info.join(" ") })); }
+            let edit_title = if app.settings_editing {
                 let key = app.settings_items.get(app.settings_selected).map(|x| x.0.as_str()).unwrap_or("");
                 let secret = is_secret_key(key);
                 let shown = if secret { "*".repeat(app.settings_edit_value.chars().count()) } else { app.settings_edit_value.clone() };
-                lines.push(Line::styled(format!("编辑 {} = {}_", key, shown), Style::default().fg(Color::Cyan)));
-            }
-            if lines.is_empty() { lines.push(Line::raw(if app.info.is_empty() { "没有可读取的设置项".to_string() } else { app.info.join(" ") })); }
-            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 设置 · ↑↓ 选择 · e 编辑 · r 刷新 · Esc 返回 "));
+                format!("编辑 {} = {}_ ", key, shown)
+            } else if !app.message.is_empty() { format!("状态：{} ", app.message) } else { String::new() };
+            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(format!(" 设置 · {}· ↑↓ 选择 · e 编辑 · r 刷新 · Esc 返回 ", edit_title)));
             f.render_widget(body, chunks[1]);
             f.render_widget(Paragraph::new("敏感值显示为 *** · Esc/q 或点击页脚返回").block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
         if app.mode == "dsh" {
             let summary = format!("权限：{} · 工作区：{}\n\n1 仅查看 · 2 仅工作区 · 3 完全权限 · w 设置工作区 · Esc 返回\n{}", app.dsh_mode, app.dsh_workspace, if app.workspace_editing { format!("工作区输入：{}_", app.workspace_value) } else { String::new() });
-            let body = Paragraph::new(format!("{}\n\n{}", summary, app.info.join("\n"))).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 工作区/权限（全局沙箱） "));
+            let status = if app.message.is_empty() { String::new() } else { format!("\n状态：{}", app.message) };
+            let body = Paragraph::new(format!("{}\n\n{}{}", summary, app.info.join("\n"), status)).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 工作区/权限（全局沙箱） "));
             f.render_widget(body, chunks[1]);
             f.render_widget(Paragraph::new("修改将重启 DSH runtime；工作区必须是绝对路径").block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
         if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
             let title = match app.mode { "devices" => "设备（只读原型）", "system" => "系统诊断（只读原型）", "files" => "文件（只读原型）", "scenes" => "场景（只读原型）", "security" => "安全（只读原型）", _ => "概览（只读原型）" };
+            let raw: Vec<Line> = app.info.iter().map(|x| Line::raw(x.clone())).collect();
+            let wrapped = wrap_lines(&raw, chunks[1].width.saturating_sub(2) as usize);
             let visible = chunks[1].height.saturating_sub(2) as usize;
-            let max_scroll = app.info.len().saturating_sub(visible) as u16;
+            let max_scroll = wrapped.len().saturating_sub(visible) as u16;
             app.info_scroll = app.info_scroll.min(max_scroll);
-            let body = Paragraph::new(app.info.join("\n")).wrap(Wrap { trim: false }).scroll((app.info_scroll, 0))
+            let body = Paragraph::new(wrapped).scroll((app.info_scroll, 0))
                 .block(Block::default().borders(Borders::ALL).title(format!(" {} · ↑↓ PgUp/PgDn 滚动 · Esc 返回 ", title)));
             f.render_widget(body, chunks[1]);
             f.render_widget(Paragraph::new("Rust 原型：当前只读 · Esc/q 返回 · 鼠标点击页脚返回").block(Block::default().borders(Borders::ALL)), chunks[2]);
@@ -619,11 +637,12 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 }
             }
             if lines.is_empty() { lines.push(Line::raw("没有待处理请求")); }
-            if app.mcp_editing { lines.push(Line::styled(format!("root key: {}_{}", "*".repeat(app.mcp_root_key.chars().count()), " (Enter 保存 Esc 取消)"), Style::default().fg(Color::Cyan))); }
-            if !app.message.is_empty() { lines.push(Line::styled(format!("状态：{}", app.message), Style::default().fg(Color::Yellow))); }
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" MCP 待审批 · a 批准 · x 拒绝 · g 输入 root key · Esc 返回 "));
             f.render_widget(body, chunks[1]);
-            let footer = Paragraph::new(" [批准 a]  [拒绝 x]   ↑↓ 选择 · Esc 返回").block(Block::default().borders(Borders::ALL));
+            let footer_text = if app.mcp_editing { format!("root key: {}_  Enter 保存 · Esc 取消", "*".repeat(app.mcp_root_key.chars().count())) }
+                else if !app.message.is_empty() { format!("{}  ·  [批准 a] [拒绝 x]", app.message) }
+                else { " [批准 a]  [拒绝 x]   ↑↓ 选择 · Esc 返回".to_string() };
+            let footer = Paragraph::new(footer_text).block(Block::default().borders(Borders::ALL));
             f.render_widget(footer, chunks[2]);
             return;
         }
@@ -679,7 +698,7 @@ fn main() -> io::Result<()> {
         println!("用法: lingos-tui [http://host:8083]\n环境: LINGOS_TUI_SESSION_FILE 可覆盖会话文件（默认 /LINGOS/state/tui_session.json）");
         return Ok(());
     }
-    if let Err(e) = validate_base(&base) { eprintln!("{e}"); std::process::exit(1); }
+    let base = match validate_base(&base) { Ok(v) => v, Err(e) => { eprintln!("{e}"); std::process::exit(1); } };
     let remote = std::env::var("LINGOS_TUI_REMOTE").map(|v| v == "1" || v == "true").unwrap_or(false);
     let mut app = App::new(Api::new(base.clone()));
     app.refresh();
@@ -794,7 +813,7 @@ fn main() -> io::Result<()> {
                     KeyCode::Char('r') => app.load_info("/api/settings", "settings"),
                     KeyCode::Char('e') => {
                         if let Some((k, v)) = app.settings_items.get(app.settings_selected) {
-                            let secret = k.contains("token") || k.contains("pass") || k.contains("secret") || k.contains("key");
+                            let secret = is_secret_key(k);
                             app.settings_edit_value = if secret { String::new() } else { v.clone() };
                             app.settings_editing = true;
                             if secret { app.message = "敏感项：输入新值，原值不会显示".into(); }
@@ -860,12 +879,12 @@ fn main() -> io::Result<()> {
                     continue;
                 }
                 match k.code {
-                    KeyCode::Esc => { app.mode = "apps"; app.message.clear(); }
+                    KeyCode::Esc => { app.mode = "apps"; app.message.clear(); app.mcp_confirm = None; }
                     KeyCode::Up | KeyCode::Char('k') => { app.mcp_selected = app.mcp_selected.saturating_sub(1); app.mcp_confirm = None; }
                     KeyCode::Down | KeyCode::Char('j') => { app.mcp_selected = (app.mcp_selected + 1).min(app.mcp_pending.len().saturating_sub(1)); app.mcp_confirm = None; }
                     KeyCode::Char('a') => app.mcp_decide(true),
                     KeyCode::Char('x') => app.mcp_decide(false),
-                    KeyCode::Char('g') => { app.mcp_editing = true; app.message = "输入 root key 后按 Enter".into(); }
+                    KeyCode::Char('g') => { app.mcp_confirm = None; app.mcp_editing = true; app.message = "输入 root key 后按 Enter".into(); }
                     _ => {}
                 }
                 continue;
@@ -874,9 +893,9 @@ fn main() -> io::Result<()> {
                 if app.session_searching {
                     match k.code {
                         KeyCode::Enter => { app.session_searching = false; }
-                        KeyCode::Esc => { app.session_searching = false; app.session_filter.clear(); }
-                        KeyCode::Backspace => { app.session_filter.pop(); }
-                        KeyCode::Char(c) => app.session_filter.push(c),
+                        KeyCode::Esc => { app.session_searching = false; app.session_filter.clear(); app.sessions_selected = 0; }
+                        KeyCode::Backspace => { app.session_filter.pop(); app.sessions_selected = 0; }
+                        KeyCode::Char(c) => { app.session_filter.push(c); app.sessions_selected = 0; }
                         _ => {}
                     }
                     continue;
@@ -932,7 +951,13 @@ fn main() -> io::Result<()> {
                     KeyCode::Char('h') if k.modifiers.contains(KeyModifiers::CONTROL) => app.toggle_thinking(),
                     KeyCode::Char('d') if k.modifiers.contains(KeyModifiers::CONTROL) => app.delete_session(),
                     KeyCode::Char('r') if k.modifiers.contains(KeyModifiers::CONTROL) => { app.rename_value = app.ai_title.clone(); app.renaming = true; }
-                    KeyCode::Char('l') if k.modifiers.contains(KeyModifiers::CONTROL) => { app.sessions_selected = app.ai_index; app.mode = "sessions"; }
+                    KeyCode::Char('l') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                        let f = app.session_filter.to_lowercase();
+                        let shown: Vec<usize> = app.ai_sessions.iter().enumerate().filter(|(_, (_, t))| f.is_empty() || t.to_lowercase().contains(&f)).map(|(i, _)| i).collect();
+                        app.sessions_selected = shown.iter().position(|&i| i == app.ai_index).unwrap_or(0);
+                        app.sessions_offset = 0;
+                        app.mode = "sessions";
+                    }
                     KeyCode::Backspace => { app.ai_input.pop(); }
                     KeyCode::Char(c) => app.ai_input.push(c),
                     _ => {}
@@ -946,11 +971,17 @@ fn main() -> io::Result<()> {
                 KeyCode::Up | KeyCode::Char('k') => app.selected = app.selected.saturating_sub(1),
                 KeyCode::Enter => app.open(app.selected),
                 KeyCode::Char('w') => app.load_info("/api/dsh/health", "dsh"),
+                KeyCode::Char('M') => {
+                    app.mouse_enabled = !app.mouse_enabled;
+                    if app.mouse_enabled { let _ = execute!(terminal.backend_mut(), EnableMouseCapture); app.message = "鼠标已开启".into(); }
+                    else { let _ = execute!(terminal.backend_mut(), DisableMouseCapture); app.message = "鼠标已关闭（可拖选复制）".into(); }
+                }
                 KeyCode::Char('?') | KeyCode::Char('h') => app.mode = "help",
                 _ => {}
             }
             },
             Event::Mouse(m) => {
+            if !app.mouse_enabled { continue; }
             match m.kind {
                 MouseEventKind::ScrollUp => {
                     if app.mode == "ai" { app.ai_follow = false; app.ai_scroll = app.ai_scroll.saturating_sub(3); }
@@ -990,15 +1021,17 @@ fn main() -> io::Result<()> {
                     let idx = grid_row * cols + grid_col;
                     if idx < app.apps.len() { app.open(idx); }
                 } else if app.mode == "ai" {
-                    if row == size.height.saturating_sub(2) as usize && col >= size.width.saturating_sub(12) as usize && !app.ai_input.trim().is_empty() { app.send_ai(); }
+                    let send_left = 1 + (size.width.saturating_sub(2) as usize).saturating_sub(display_width("[发送]"));
+                    if row == size.height.saturating_sub(2) as usize && col >= send_left && !app.ai_input.trim().is_empty() { app.send_ai(); }
                     else { match row { 5 => app.cycle_model(), 6 => app.cycle_thinking(), 7 => app.toggle_tools(), 8 => app.toggle_thinking(), _ => {} } }
                 } else if app.mode == "sessions" && row >= body_y && col >= body_x {
                     let idx = (row - body_y) as usize;
                     let f = app.session_filter.to_lowercase();
                     let shown: Vec<usize> = app.ai_sessions.iter().enumerate().filter(|(_, (_, t))| f.is_empty() || t.to_lowercase().contains(&f)).map(|(i, _)| i).collect();
-                    if let Some(&orig) = shown.get(idx) { app.sessions_selected = idx; app.ai_index = orig; app.mode = "ai"; app.load_ai(); }
+                    let actual = idx + app.sessions_offset;
+                    if let Some(&orig) = shown.get(actual) { app.sessions_selected = actual; app.ai_index = orig; app.mode = "ai"; app.load_ai(); }
                 } else if app.mode == "settings" && row >= body_y && col >= body_x {
-                    let idx = (row - body_y) as usize;
+                    let idx = (row - body_y) as usize + app.settings_offset;
                     if idx < app.settings_items.len() {
                         if app.settings_selected == idx {
                             if let Some((k, v)) = app.settings_items.get(idx) {
@@ -1011,7 +1044,7 @@ fn main() -> io::Result<()> {
                 } else if app.mode == "mcp" && row >= body_y && col >= body_x {
                     let mut yy = body_y;
                     for (i, m) in app.mcp_pending.iter().enumerate() {
-                        if row == yy { app.mcp_selected = i; break; }
+                        if row == yy { app.mcp_selected = i; app.mcp_confirm = None; break; }
                         yy += 1 + if m.get("payload").is_some() { 1 } else { 0 };
                     }
                 } else if app.mode == "help" {
@@ -1027,4 +1060,36 @@ fn main() -> io::Result<()> {
     execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
     terminal.show_cursor()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_loopback_http_and_remote_https() {
+        assert!(validate_base("http://127.0.0.1:8083").is_ok());
+        assert!(validate_base("http://localhost:8083/path").is_ok());
+        assert!(validate_base("http://[::1]:8083").is_ok());
+        assert!(validate_base("https://example.com:8443").is_ok());
+        assert!(validate_base("http://192.0.2.1:8083").is_err());
+        assert!(validate_base("http://attacker.example?@127.0.0.1:8083").is_err());
+        assert!(validate_base("http://user:pass@127.0.0.1:8083").is_err());
+    }
+
+    #[test]
+    fn secret_keys_cover_urls_and_webhooks() {
+        assert!(is_secret_key("notify_webhook"));
+        assert!(is_secret_key("sms_url"));
+        assert!(is_secret_key("notify_email_to"));
+        assert!(is_secret_key("miio_devices"));
+        assert!(is_secret_key("ai_show_tools") == false);
+    }
+
+    #[test]
+    fn wraps_cjk_by_display_width() {
+        let lines = wrap_display("设备概览", 4);
+        assert!(lines.iter().all(|l| display_width(l) <= 4));
+        assert_eq!(lines.concat(), "设备概览");
+    }
 }
