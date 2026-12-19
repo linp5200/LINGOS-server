@@ -541,7 +541,7 @@ fn main() -> io::Result<()> {
     loop {
         draw(&mut terminal, &mut app);
         app.poll_ai();
-        if !event::poll(Duration::from_millis(100))? { continue; }
+        if !event::poll(Duration::from_millis(150))? { continue; }
         match event::read()? {
             Event::Key(k) => {
             if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') { break; }
