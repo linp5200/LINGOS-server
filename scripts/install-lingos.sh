@@ -177,7 +177,7 @@ install_dsh_npm() {
   # Force a private local prefix: without a package.json npm can walk up to a
   # parent (e.g. /root/package.json) and install DSH outside the target root.
   printf '{"private":true}\n' > "$base/npm/package.json"
-  (cd "$base/npm" && "$NPM_BIN" install --prefix "$base/npm" --no-audit --no-fund --prefer-offline --omit=optional --registry "$reg" "$spec") || die "DSH npm 安装失败"
+  (cd "$base/npm" && "$NPM_BIN" install --prefix "$base/npm" --no-audit --no-fund --prefer-offline --registry "$reg" "$spec") || die "DSH npm 安装失败"
   cat > "$base/bin/dsh" <<WRAP
 #!/bin/sh
 exec "$NODE_BIN" "$base/npm/node_modules/@deepseek-ai/dsh/lib/bin.js" "\$@"
