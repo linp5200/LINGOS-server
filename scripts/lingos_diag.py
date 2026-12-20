@@ -41,6 +41,7 @@ def collect(root: Path) -> dict:
         "kernel": {},
         "logs": {},
         "processes": [],
+        "memory_ring_tail": [],
         "errors": [],
     }
     try:
@@ -109,6 +110,11 @@ def collect(root: Path) -> dict:
                 continue
     except Exception:
         pass
+    try:
+        ring = (root / "state/memory_ring.jsonl").read_text(encoding="utf-8").splitlines()[-20:]
+        data["memory_ring_tail"] = [json.loads(x) for x in ring if x.strip()]
+    except Exception:
+        pass
     # log tails
     logdirs = [root / "logs", Path("/var/log/lingos")]
     for d in logdirs:
@@ -163,6 +169,8 @@ def main() -> int:
         print("\n=== cgroup ===")
         for k, v in (data.get("cgroup") or {}).items():
             print(f"[{k}]\n{v or '(无)'}")
+        print("\n=== 内存环形缓冲（最近 20 条） ===")
+        print(json.dumps(data.get("memory_ring_tail") or [], ensure_ascii=False, indent=2))
         print("\n=== 进程快照 ===")
         print(json.dumps(data.get("processes") or [], ensure_ascii=False, indent=2))
         print("\n=== 内核 ===")
