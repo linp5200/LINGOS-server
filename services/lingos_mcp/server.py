@@ -994,5 +994,27 @@ def main() -> int:
     return 0
 
 
+def _record_eoc(exc):
+    try:
+        import json, os, time
+        root = Path(os.environ.get("LINGOS_ROOT", "/LINGOS"))
+        rec = {"eoc": "EOC-PLG-80401", "code": 80401, "category": "PLG",
+               "symbol": "LINGOS_MCP_CRASHED", "severity": "critical",
+               "reason": "UNHANDLED_EXCEPTION", "component": "lingos_mcp",
+               "stage": "runtime", "detail": type(exc).__name__ + ": " + str(exc)[:300],
+               "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        path = root / "state" / "eoc_last.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as exc:
+        _record_eoc(exc)
+        raise
