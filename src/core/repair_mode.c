@@ -264,7 +264,20 @@ int repair_mode_run(void) {
         uart_puts(tr("   Running auto repair automatically...\n",
                      "   正在自动执行自动修复...\n"));
         uart_puts(COLOR_RESET);
-        return repair_mode_auto();
+        int auto_result = repair_mode_auto();
+        if (auto_result != 0) {
+            char diag[1024];
+            exit_status_format_message(status, "zh", diag, sizeof(diag));
+            uart_puts(COLOR_YELLOW);
+            uart_puts(tr("\nAuto repair failed.\n", "\n自动修复失败。\n"));
+            uart_puts(tr("Error code: EOC-BOOT-80022\n", "错误代码：EOC-BOOT-80022\n"));
+            uart_puts(diag);
+            uart_puts(tr("\nDiagnostic data:\nstate=exit_status.json logs=/var/log/lingos\n", "\n诊断数据：state=exit_status.json 日志=/var/log/lingos\n"));
+            uart_puts(tr("Press Enter to continue...\n", "按 Enter 继续...\n"));
+            uart_puts(COLOR_RESET);
+            getchar();
+        }
+        return auto_result;
     }
 
     while (1) {

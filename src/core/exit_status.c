@@ -307,6 +307,7 @@ void exit_status_format_message(const exit_status_t *status,
     if (is_zh) {
         safe_snprintf(buf, size,
                       "系统上次异常退出\n"
+                      "错误代码: EOC-BOOT-80010\n"
                       "退出码: %d\n"
                       "原因: %s\n"
                       "时间: %s\n"
@@ -318,6 +319,7 @@ void exit_status_format_message(const exit_status_t *status,
     } else {
         safe_snprintf(buf, size,
                       "System was shut down abnormally\n"
+                      "Error code: EOC-BOOT-80010\n"
                       "Exit code: %d\n"
                       "Reason: %s\n"
                       "Time: %s\n"
