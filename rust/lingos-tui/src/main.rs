@@ -853,7 +853,7 @@ fn splash(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<(
     ];
     for n in 1..=logo.len() {
         terminal.draw(|f| {
-            let lines: Vec<Line> = logo[..n].iter().map(|x| Line::styled(*x, Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))).collect();
+            let lines: Vec<Line> = logo[..n].iter().enumerate().map(|(i, x)| Line::styled(*x, Style::default().fg(Color::Rgb(0, 160u8.saturating_add((i as u8) * 14), 255)).add_modifier(Modifier::BOLD))).collect();
             let p = Paragraph::new(lines).alignment(ratatui::layout::Alignment::Center);
             f.render_widget(p, f.area());
         })?;
@@ -889,7 +889,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         let header = Paragraph::new(Line::from(vec![
             Span::styled(format!(" ▣ LINGOS {} ", spinner), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
             Span::raw(format!("  {}  ", app.api.base)),
-        ])).block(Block::default().borders(Borders::ALL).border_style(if app.transition > 0 { Style::default().fg(Color::Cyan) } else { Style::default() }));
+        ])).block(Block::default().borders(Borders::ALL).border_style(if app.transition > 0 { let v = 90u8.saturating_add(app.transition.saturating_mul(24)); Style::default().fg(Color::Rgb(0, v, 255)) } else { Style::default() }));
         f.render_widget(header, chunks[0]);
         if app.mode == "sessions" {
             let mut lines: Vec<Line> = Vec::new();
