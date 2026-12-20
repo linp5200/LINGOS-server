@@ -1143,7 +1143,36 @@ fn read_password(label: &str) -> String {
     s.trim().to_string()
 }
 
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let _ = disable_raw_mode();
+        let mut out = io::stdout();
+        let _ = execute!(out, LeaveAlternateScreen, DisableMouseCapture);
+        let root = std::env::var("LINGOS_ROOT").unwrap_or_else(|_| "/LINGOS".into());
+        let path = std::path::Path::new(&root).join("state").join("eoc_last.json");
+        if let Some(dir) = path.parent() { let _ = fs::create_dir_all(dir); }
+        let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let body = serde_json::json!({
+            "eoc": "EOC-TUI-80501",
+            "code": 80501,
+            "category": "TUI",
+            "symbol": "LINGOS_TUI_PANIC",
+            "severity": "error",
+            "reason": "PANIC",
+            "detail": info.to_string(),
+            "component": "lingos-tui",
+            "stage": "ui-runtime",
+            "pid": std::process::id(),
+            "timestamp_unix": ts,
+            "build_version": env!("LINGOS_VERSION")
+        });
+        let _ = fs::write(&path, body.to_string());
+        eprintln!("LINGOS TUI 遇到问题（EOC-TUI-80501）\n诊断记录：{}", path.display());
+    }));
+}
+
 fn main() -> io::Result<()> {
+    install_panic_hook();
     let base = std::env::args().nth(1).unwrap_or_else(|| "http://127.0.0.1:8083".into());
     if base == "--version" { println!("lingos-tui {}", env!("LINGOS_VERSION")); return Ok(()); }
     if base == "--help" {
