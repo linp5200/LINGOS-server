@@ -3055,6 +3055,28 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(403, {"error": "DSH 插件不在允许安装的白名单中"})
                 return
             action = "add" if path.endswith("/install") else "remove"
+            if action == "add":
+                # No container runtime on this host: never execute force-install scripts here.
+                if (body or {}).get("force"):
+                    self._json(501, {"error": "无容器沙箱；强制安装只能进入隔离区，当前 API 不执行安装"})
+                    return
+                artifact_hash = str((body or {}).get("hash") or "").strip()
+                if not artifact_hash:
+                    self._json(403, {"error": "安装前必须提供 artifact hash 与审查记录"})
+                    return
+                rows = []
+                try:
+                    rp = self.store.root / "state" / "plugin_reviews.json"
+                    d = json.loads(rp.read_text(encoding="utf-8")); rows = d if isinstance(d, list) else []
+                except Exception:
+                    pass
+                matches = [r for r in rows if r.get("plugin") == pkg and r.get("hash") == artifact_hash]
+                high = bool((body or {}).get("high_risk"))
+                hm = any(r.get("verdict") == "approved" and r.get("method") in ("human", "market") for r in matches)
+                ai = any(r.get("verdict") == "approved" and r.get("method") == "ai-ci" for r in matches)
+                if not hm and not (ai and not high):
+                    self._json(403, {"error": "插件未通过审查；高危权限需人工或市场审查"})
+                    return
             try:
                 p = subprocess.run([str(exe), "plugin", "--profile", "sdk-minimal", action, pkg], capture_output=True, text=True, timeout=60)
                 self._json(200 if p.returncode == 0 else 500, {"ok": p.returncode == 0, "output": (p.stdout or p.stderr or "")[-4000:]})
