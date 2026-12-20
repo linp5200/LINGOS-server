@@ -1219,6 +1219,7 @@ fn main() -> io::Result<()> {
         app.refresh_async();
     }
     // Windows-style first-run OOBE, using the same shared marker/API as Web/TUI.
+    let mut full_setup = false;
     if let Ok(status) = app.api.get("/api/oobe/status") {
         if status.get("done").and_then(|x| x.as_bool()) == Some(false) {
             use std::io::{BufRead, Write};
@@ -1232,6 +1233,13 @@ fn main() -> io::Result<()> {
             println!("\n=== LINGOS 首次配置 ===");
             let mut done = false;
             for _ in 0..3 {
+                let setup_mode = ask("配置方式 quick=快速 / full=完整", "quick");
+                let set_mode = setup_mode.trim();
+                if !matches!(set_mode, "quick" | "full" | "快速" | "完整") {
+                    eprintln!("配置方式无效：请输入 quick/full 或 快速/完整");
+                    continue;
+                }
+                full_setup = matches!(set_mode, "full" | "完整");
                 let language = ask("语言 zh/en", settings.and_then(|s| s.get("language")).and_then(|x| x.as_str()).filter(|s| !s.is_empty()).unwrap_or("zh"));
                 let display = ask("设备/家庭名称", settings.and_then(|s| s.get("display_name")).and_then(|x| x.as_str()).filter(|s| !s.is_empty()).unwrap_or("LINGOS"));
                 let level = ask("安全等级 L0-L4", sec.and_then(|s| s.get("level")).and_then(|x| x.as_str()).filter(|s| !s.is_empty()).unwrap_or("L1"));
@@ -1258,6 +1266,9 @@ fn main() -> io::Result<()> {
     execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(out))?;
     splash(&mut terminal)?;
+    if full_setup {
+        app.load_info("/api/settings", "settings");
+    }
     loop {
         app.tick = app.tick.wrapping_add(1);
         if app.mode != app.last_mode { app.transition = 5; app.last_mode = app.mode.to_string(); }
