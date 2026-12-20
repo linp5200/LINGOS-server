@@ -5083,6 +5083,53 @@ def ensure_lan_tls(root: Path) -> tuple[Path, Path] | None:
         return None
 
 
+def _start_memory_watch(root):
+    """Bounded periodic memory snapshot ring (best effort, no secrets)."""
+    def _worker():
+        import threading, time
+        path = Path(root) / "state" / "memory_ring.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        while True:
+            try:
+                rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "mem": {}, "procs": []}
+                try:
+                    for line in Path("/proc/meminfo").read_text().splitlines():
+                        if line.startswith(("MemTotal:", "MemAvailable:", "MemFree:", "SwapTotal:", "SwapFree:")):
+                            k, v = line.split(":", 1); rec["mem"][k] = v.strip()
+                except Exception:
+                    pass
+                try:
+                    for pd in Path("/proc").iterdir():
+                        if not pd.name.isdigit(): continue
+                        try:
+                            cmd = (pd / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "replace")
+                            if not any(x in cmd for x in ("lingos_web", "lingosd", "lingos_supervisor", "lingos-tui", "node")): continue
+                            st = (pd / "status").read_text(errors="replace")
+                            item = {"pid": int(pd.name), "cmd": cmd[:160]}
+                            for line in st.splitlines():
+                                if line.startswith(("VmRSS:", "VmSize:", "VmPeak:", "Threads:")):
+                                    k, v = line.split(":", 1); item[k.rstrip(":")] = v.strip()
+                            try: item["oom_score"] = int((pd / "oom_score").read_text().strip())
+                            except Exception: pass
+                            rec["procs"].append(item)
+                        except Exception:
+                            continue
+                except Exception:
+                    pass
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                try:
+                    lines = path.read_text(encoding="utf-8").splitlines()[-600:]
+                    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                    os.chmod(path, 0o600)
+                except Exception:
+                    pass
+            except Exception:
+                pass
+            time.sleep(5)
+    th = threading.Thread(target=_worker, name="lingos-memory-watch", daemon=True)
+    th.start()
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.environ.get("LINGOS_ROOT", "/LINGOS"))
@@ -5211,6 +5258,7 @@ def main() -> int:
         log("LAN mode: pair code file =", str(root / "run" / "pair_code"))
         log("Use it for the first setup/login from another device.")
     try:
+        _start_memory_watch(root)
         httpd.serve_forever()
     except KeyboardInterrupt:
         log("stopping")
