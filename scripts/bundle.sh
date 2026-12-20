@@ -152,6 +152,8 @@ fi
 if [ -d "$ROOT/services/lingos_web" ]; then
     mkdir -p "$DEST/share/lingos_web"
     cp -a "$ROOT"/services/lingos_web/*.py "$ROOT"/services/lingos_web/*.json "$DEST/share/lingos_web/" 2>/dev/null || true
+    mkdir -p "$DEST/share/lingos_web/node"
+    cp -a "$ROOT"/scripts/dsh_plugin_install.mjs "$ROOT"/scripts/dsh_plugin_resolve.mjs "$ROOT"/scripts/dsh_update_check.mjs "$ROOT"/scripts/plugin_review.mjs "$DEST/share/lingos_web/node/" 2>/dev/null || true
     echo "==> LING OS Web server 已装入 share/lingos_web/"
 fi
 if [ -d "$ROOT/services/lingos_mcp" ]; then

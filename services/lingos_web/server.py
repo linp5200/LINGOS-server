@@ -3041,6 +3041,31 @@ class Handler(BaseHTTPRequestHandler):
             ok, result = self._oobe_complete(usr2, body)
             self._json(200 if ok else 400, result)
             return
+        if path == "/api/dsh/plugins/controlled-install":
+            if not self._require("admin"):
+                return
+            pkg = str((body or {}).get("package") or "").strip()
+            src = str((body or {}).get("source") or (("pnpm:" + pkg) if pkg else "")).strip()
+            node = shutil.which("node") or "node"
+            helper = Path(__file__).resolve().parent / "node" / "dsh_plugin_install.mjs"
+            if not helper.is_file():
+                self._json(501, {"error": "受控安装组件未安装"}); return
+            if not src:
+                self._json(400, {"error": "缺少 source/package"}); return
+            cmd = [node, str(helper), "--root", str(self.store.root), "--source", src, "--json"]
+            if (body or {}).get("force"): cmd.append("--force")
+            if (body or {}).get("high_risk"): cmd.append("--high-risk")
+            if (body or {}).get("apply"): cmd.append("--apply")
+            try:
+                p = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+                out = p.stdout.strip() or p.stderr.strip()
+                try: data = json.loads(out)
+                except Exception: data = {"output": out[-3000:]}
+                data["ok"] = p.returncode == 0
+                self._json(200 if p.returncode == 0 else (403 if p.returncode == 3 else 500), data)
+            except Exception as exc:
+                self._json(500, {"error": str(exc)[:200]})
+            return
         if path in ("/api/dsh/plugins/install", "/api/dsh/plugins/remove"):
             usr = self._require("admin")
             if not usr:
