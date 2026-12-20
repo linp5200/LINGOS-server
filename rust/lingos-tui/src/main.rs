@@ -833,7 +833,7 @@ fn splash(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<(
     Ok(())
 }
 
-fn modal(f: &mut ratatui::Frame, title: &str, text: &str) {
+fn modal(f: &mut ratatui::Frame, title: &str, text: &str, confirm_label: &str) {
     let area = f.area();
     let w = area.width.min(58).max(20);
     let h = 5.min(area.height);
@@ -841,7 +841,9 @@ fn modal(f: &mut ratatui::Frame, title: &str, text: &str) {
     let y = area.y + (area.height.saturating_sub(h)) / 2;
     let rect = Rect::new(x, y, w, h);
     f.render_widget(Clear, rect);
-    f.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }).block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(Color::Yellow)).title(title)), rect);
+    let line = Line::from(vec![Span::raw(" "), Span::styled("[取消]", Style::default().fg(Color::Gray)), Span::raw("    "), Span::styled(format!("[{confirm_label}]"), Style::default().fg(Color::Red).add_modifier(Modifier::BOLD))]);
+    let content = ratatui::text::Text::from(vec![Line::raw(format!(" {}", text)), Line::raw(""), line]);
+    f.render_widget(Paragraph::new(content).block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(Color::Yellow)).title(title)), rect);
 }
 
 fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
@@ -878,7 +880,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" AI 会话列表 · ↑↓ 选择 · Enter 打开 · Esc 返回 "));
             f.render_widget(body, chunks[1]);
             f.render_widget(Paragraph::new(" [新建 n] [重命名 r] [删除 d] [搜索 s] [返回 Esc]").block(Block::default().borders(Borders::ALL).title(" 会话管理 ")), chunks[2]);
-            if app.confirm_delete { modal(f, "确认删除会话", "再按一次 Ctrl-D 删除当前会话；Esc 取消"); }
+            if app.confirm_delete { modal(f, "确认删除会话", "删除后无法恢复。", "确认删除"); }
             return;
         }
         if app.mode == "ai" {
@@ -967,7 +969,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let input_line = Line::from(vec![Span::raw(left_text), Span::raw(" ".repeat(pad)), Span::styled(btn, Style::default().fg(Color::Cyan))]);
             let input = Paragraph::new(input_line).block(Block::default().borders(Borders::ALL).title(" [会话] 列表 · Enter 发送 · 点击右侧[发送] · Esc 返回 "));
             f.render_widget(input, chunks[2]);
-            if app.confirm_delete { modal(f, "确认删除会话", "再按一次 Ctrl-D 删除当前会话；Esc 取消"); }
+            if app.confirm_delete { modal(f, "确认删除会话", "删除后无法恢复。", "确认删除"); }
             return;
         }
         if app.mode == "help" {
@@ -1085,7 +1087,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             f.render_widget(body, chunks[1]);
             let footer = if app.appcenter_online { " [Tab 已安装] [i 安装在线应用] [↑↓ 选择] [Esc 返回]".to_string() } else { " [Tab 在线商店] [i 本地导入] [t 启停] [x 卸载] [Esc 返回]".to_string() };
             f.render_widget(Paragraph::new(footer).block(Block::default().borders(Borders::ALL)), chunks[2]);
-            if app.appcenter_confirm { modal(f, "确认卸载应用", "再按一次 x 确认卸载本地插件；Esc 取消"); }
+            if app.appcenter_confirm { modal(f, "确认卸载应用", "将卸载本地插件。", "确认卸载"); }
             return;
         }
         let rows = ((chunks[1].height.saturating_sub(2) / 2).saturating_sub(1)).clamp(2, 4) as usize;
@@ -1609,6 +1611,26 @@ fn main() -> io::Result<()> {
                 let row = m.row as usize;
                 let col = m.column as usize;
                 let info_mode = matches!(app.mode, "devices" | "system" | "files" | "scenes" | "security" | "overview" | "dsh" | "settings");
+                if app.confirm_delete || app.appcenter_confirm {
+                    let w = size.width.min(58).max(20) as usize;
+                    let h = 5usize.min(size.height as usize);
+                    let x = size.x as usize + (size.width as usize).saturating_sub(w) / 2;
+                    let y = size.y as usize + (size.height as usize).saturating_sub(h) / 2;
+                    if row == y + 3 && col >= x + 2 && col <= x + 7 {
+                        app.confirm_delete = false; app.appcenter_confirm = false;
+                    } else if row == y + 3 && col >= x + 12 && col <= x + 17 {
+                        if app.confirm_delete { app.delete_session(); }
+                        else if app.appcenter_confirm {
+                            if let Some(a) = app.apps_meta.get(app.appcenter_selected) {
+                                if let Some(id) = a.get("plugin_id").and_then(|x| x.as_str()) {
+                                    app.appcenter_confirm = false; app.message = "卸载中…".into();
+                                    app.appcenter_post("/api/plugins/uninstall", serde_json::json!({"id": id}), "应用已卸载");
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let modal = app.settings_editing || app.session_searching || app.renaming || app.mcp_editing || app.workspace_editing;
                 if !modal {
                 if app.mode == "apps" && row == footer_row {
