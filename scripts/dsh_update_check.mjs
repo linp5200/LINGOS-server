@@ -51,4 +51,4 @@ if (flag('backup') && result.compatible) {
   spawnSync('tar', args, {stdio:'ignore'}); fs.chmodSync(out, 0o600); result.backup = out;
 }
 console.log(flag('json') ? JSON.stringify(result,null,2) : result.reason);
-process.exit(result.compatible ? 0 : 2);
+process.exit(result.ready ? 0 : 2);
