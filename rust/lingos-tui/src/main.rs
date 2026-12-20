@@ -479,7 +479,7 @@ impl App {
         let (tx, rx) = mpsc::channel();
         self.loads.push(rx);
         std::thread::spawn(move || {
-            let result = api.post("/api/ai/sessions", serde_json::json!({"title": "Rust 新会话"}));
+            let result = api.post("/api/ai/sessions", serde_json::json!({"title": "新会话"}));
             let _ = tx.send(LoadUpdate::SessionNew(result, generation));
         });
     }
@@ -619,9 +619,9 @@ impl App {
                 match result {
                     Ok(v) => {
                         self.ai_session = v.get("session_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                        self.ai_title = "Rust 新会话".into();
+                        self.ai_title = "新会话".into();
                         self.ai_history.clear(); self.ai_events.clear(); self.ai_index = 0; self.ai_scroll = 0; self.ai_follow = true;
-                        self.ai_sessions.insert(0, (self.ai_session.clone(), "Rust 新会话".into()));
+                        self.ai_sessions.insert(0, (self.ai_session.clone(), "新会话".into()));
                         self.message = "已新建会话".into();
                     }
                     Err(e) => self.message = format!("新建会话失败：{e}"),
@@ -1086,7 +1086,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
                 lines.push(Line::styled(line, if app.appcenter_online && i == app.catalog_selected { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default() }));
             }
             if lines.len() == 1 { lines.push(Line::raw("暂无应用")); }
-            if app.appcenter_editing { lines.push(Line::styled(format!("本地应用 JSON 路径：{}_  Enter 安装 / Esc 取消", app.appcenter_path), Style::default().fg(Color::Cyan))); }
+            if app.appcenter_editing { lines.push(Line::styled(format!("本地应用清单路径：{}_  Enter 安装 / Esc 取消", app.appcenter_path), Style::default().fg(Color::Cyan))); }
             if !app.message.is_empty() { lines.push(Line::styled(format!("状态：{}", app.message), Style::default().fg(Color::Yellow))); }
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 应用中心 · ↑↓ 选择 · Esc 返回 "));
             f.render_widget(body, chunks[1]);
