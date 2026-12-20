@@ -26,6 +26,8 @@
 #include <time.h>
 #include <stdarg.h>
 #include <pthread.h>
+#include "../core/exit_status.h"
+#include "../core/eoc.h"
 
 #define WATCHDOG_CONF_PATH "/system/config/watchdog.conf"
 
@@ -550,6 +552,16 @@ static void handle_crash(int status) {
     LOG_WARN_T("Supervisor", "Crash", "ExitMeaning", "exit_code=%d: %s / %s", exit_code, meaning, meaning_zh);
 
     log_crash(g_child_pid, status, signal);
+    {
+        char detail[256];
+        if (WIFSIGNALED(status)) {
+            safe_snprintf(detail, sizeof(detail), "child pid=%d killed by signal %d", g_child_pid, WTERMSIG(status));
+            exit_status_record_eoc(EOC_SVC_DIED, "SIGNAL", detail);
+        } else if (WIFEXITED(status)) {
+            safe_snprintf(detail, sizeof(detail), "child pid=%d exited code %d", g_child_pid, WEXITSTATUS(status));
+            exit_status_record_eoc(EOC_SVC_DIED, "EXIT", detail);
+        }
+    }
 
     if (g_user_initiated_exit) {
         LOG_DEBUG_T("Supervisor", "Crash", "UserExit", "user-initiated exit, not restarting");

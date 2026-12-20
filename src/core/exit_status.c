@@ -280,6 +280,8 @@ void exit_status_record_eoc(int code, const char *reason, const char *detail) {
     const char *symbol = "LINGOS_BOOT_ERROR";
     if (code == EOC_BOOT_UNEXPECTED_SHUTDOWN) symbol = "LINGOS_BOOT_UNEXPECTED_SHUTDOWN";
     else if (code == EOC_BOOT_AUTO_REPAIR_FAILED) symbol = "LINGOS_BOOT_AUTO_REPAIR_FAILED";
+    else if (code == EOC_SVC_DIED) symbol = "LINGOS_CORE_SERVICE_DIED";
+    else if (code == EOC_SVC_OOM) symbol = "LINGOS_CORE_SERVICE_OOM";
     char boot_id[128] = {0};
     FILE *bf = fopen("/proc/sys/kernel/random/boot_id", "r");
     if (bf) { if (fgets(boot_id, sizeof(boot_id), bf)) { char *nl = strchr(boot_id, '\n'); if (nl) *nl = '\0'; } fclose(bf); }
