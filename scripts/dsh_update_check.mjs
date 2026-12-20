@@ -31,7 +31,7 @@ let result = { current_version: currentVersion(), target_version: target, curren
 if (!supported.length) result.reason = 'target session formats unknown';
 else if (incompatible.length) result.reason = 'unsupported session format: ' + incompatible.join(',');
 else if (!formats.length) { result.compatible = true; result.reason = 'no existing sessions'; }
-else result.reason = 'ok';
+else if (result.node_ok) result.reason = 'ok';
 if (flag('restore')) {
   const { spawnSync } = await import('node:child_process');
   const archive = arg('restore');
