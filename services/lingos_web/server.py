@@ -5214,6 +5214,25 @@ def main() -> int:
         httpd.serve_forever()
     except KeyboardInterrupt:
         log("stopping")
+    except Exception as exc:
+        # EOC-WEB-80202: unhandled Web server exception; keep a redacted diagnostic record.
+        try:
+            import traceback, time
+            rec = {
+                "eoc": "EOC-WEB-80202", "code": 80202, "category": "WEB",
+                "symbol": "LINGOS_WEB_UNHANDLED_EXCEPTION", "severity": "critical",
+                "reason": "UNHANDLED_EXCEPTION", "component": "lingos_web",
+                "stage": "runtime", "detail": type(exc).__name__ + ": " + str(exc)[:300],
+                "traceback_tail": "".join(traceback.format_exc().splitlines(True)[-8:]),
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            }
+            path = Path(root) / "state" / "eoc_last.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+        log("fatal Web error:", exc)
+        raise
     finally:
         with Handler.recorder_lock:
             for _dev, _proc in list(Handler.recorders.items()):
