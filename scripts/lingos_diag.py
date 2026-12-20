@@ -40,6 +40,7 @@ def collect(root: Path) -> dict:
         "cgroup": {},
         "kernel": {},
         "logs": {},
+        "processes": [],
         "errors": [],
     }
     try:
@@ -75,6 +76,39 @@ def collect(root: Path) -> dict:
             data["kernel"]["pstore_files"] = [x.name for x in pstore.iterdir()][:50]
         except Exception:
             pass
+    # key process snapshots (best effort): memory / threads / oom score
+    try:
+        for pd in Path("/proc").iterdir():
+            if not pd.name.isdigit():
+                continue
+            try:
+                cmd = (pd / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+                if not cmd or not any(x in cmd for x in ("lingos_web", "server.py", "lingosd", "lingos_supervisor", "lingos-tui", "dsh_gateway", "node")):
+                    continue
+                info = {"pid": int(pd.name), "cmd": redact(cmd[:240])}
+                st = (pd / "status").read_text(errors="replace")
+                for line in st.splitlines():
+                    for key in ("VmRSS:", "VmSize:", "VmPeak:", "Threads:"):
+                        if line.startswith(key):
+                            info[key.rstrip(":").lower()] = line.split(":", 1)[1].strip()
+                for key, fname in (("oom_score", "oom_score"), ("oom_score_adj", "oom_score_adj")):
+                    try:
+                        info[key] = int((pd / fname).read_text().strip())
+                    except Exception:
+                        pass
+                try:
+                    sm = (pd / "smaps_rollup").read_text(errors="replace")
+                    for line in sm.splitlines():
+                        if line.startswith(("Pss:", "Private_Clean:", "Private_Dirty:")):
+                            k, v = line.split(":", 1)
+                            info[k.lower().replace("_", "")] = v.strip()
+                except Exception:
+                    pass
+                data["processes"].append(info)
+            except Exception:
+                continue
+    except Exception:
+        pass
     # log tails
     logdirs = [root / "logs", Path("/var/log/lingos")]
     for d in logdirs:
@@ -129,6 +163,8 @@ def main() -> int:
         print("\n=== cgroup ===")
         for k, v in (data.get("cgroup") or {}).items():
             print(f"[{k}]\n{v or '(无)'}")
+        print("\n=== 进程快照 ===")
+        print(json.dumps(data.get("processes") or [], ensure_ascii=False, indent=2))
         print("\n=== 内核 ===")
         print(json.dumps(data.get("kernel") or {}, ensure_ascii=False, indent=2))
         print("\n=== 日志尾部 ===")
