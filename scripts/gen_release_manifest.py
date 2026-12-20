@@ -52,6 +52,8 @@ manifest = {
         'npm': compat.get('npm', {}),
         'source': compat.get('source', {}),
         'runtime': compat.get('runtime', {}),
+        'session_formats': compat.get('session_formats', {}),
+        'channels': compat.get('channels', {}),
     },
 }
 out = root / 'lingos-release.json'

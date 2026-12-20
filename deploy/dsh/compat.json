@@ -19,5 +19,15 @@
     "0.2.1-alpha.1": "@deepseek-ai/dsh@0.2.1-alpha.1",
     "0.2.2-rc.5": "@deepseek-ai/dsh@0.2.2-rc.5",
     "0.2.3-alpha.3": "@deepseek-ai/dsh@0.2.3-alpha.3"
+  },
+  "session_formats": {
+    "0.2.1-alpha.1": [
+      "v4"
+    ]
+  },
+  "channels": {
+    "0.2.1-alpha.1": "stable",
+    "0.2.2-rc.5": "preview",
+    "0.2.3-alpha.3": "experimental"
   }
 }
