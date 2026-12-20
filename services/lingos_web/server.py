@@ -1862,6 +1862,30 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"tokens": [{"name": r["name"], "created": r["created"],
                                          "expires": r["expires"], "revoked": bool(r["revoked"])} for r in rows]})
             return
+        if path == "/api/plugins/reviews":
+            if not self._require("admin"):
+                return
+            p = self.store.root / "state" / "plugin_reviews.json"
+            rows = []
+            try:
+                d = json.loads(p.read_text(encoding="utf-8")); rows = d if isinstance(d, list) else []
+            except Exception:
+                pass
+            method = str((body or {}).get("method") or "")
+            verdict = str((body or {}).get("verdict") or "")
+            if method and verdict:
+                if method not in ("human", "market", "ai-ci") or verdict not in ("approved", "rejected", "pending"):
+                    self._json(400, {"error": "invalid review method or verdict"}); return
+                rows.append({"plugin": str((body or {}).get("plugin") or ""), "version": str((body or {}).get("version") or ""),
+                             "hash": str((body or {}).get("hash") or ""), "method": method, "verdict": verdict,
+                             "findings": str((body or {}).get("findings") or "")[:4000],
+                             "reviewer": str((body or {}).get("reviewer") or ""),
+                             "timestamp": __import__("time").strftime("%Y-%m-%dT%H:%M:%S%z")})
+                p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                try: os.chmod(p, 0o600)
+                except OSError: pass
+            self._json(200, {"reviews": rows})
+            return
         if path == "/api/plugins":
             usr = self._require()
             if not usr:
