@@ -1,0 +1,43 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+function arg(name, def='') { const i = process.argv.indexOf('--'+name); return i >= 0 ? (process.argv[i+1] ?? '') : def; }
+function flag(name) { return process.argv.includes('--'+name); }
+const root = arg('root', '/LINGOS');
+const target = arg('target-version');
+const manifest = arg('manifest', path.join(root, 'lingos-release.json'));
+function currentVersion() {
+  const exe = path.join(root, 'state/dsh/bin/dsh');
+  if (!fs.existsSync(exe)) return 'unknown';
+  try { return execFileSync(exe, ['--version'], {encoding:'utf8', timeout:10000}).trim().split(/\s+/).pop(); } catch { return 'unknown'; }
+}
+function sessionFormats() {
+  const base = path.join(root, 'state/dsh/home/sessions');
+  const out = new Set();
+  const walk = (d) => { if (!fs.existsSync(d)) return; for (const e of fs.readdirSync(d,{withFileTypes:true})) { const p=path.join(d,e.name); if (e.isDirectory()) walk(p); else { const m=e.name.match(/^session\.(v\d+)\.jsonl$/); if (m) out.add(m[1]); } } };
+  walk(base); return [...out].sort();
+}
+if (!target) { console.error('usage: dsh_update_check.mjs --target-version X [--root DIR] [--manifest FILE] [--backup] [--json]'); process.exit(2); }
+let dsh = {};
+try { dsh = JSON.parse(fs.readFileSync(manifest,'utf8')).dsh || {}; } catch {}
+const supported = dsh.session_formats?.[target] || [];
+const formats = sessionFormats();
+const incompatible = formats.filter(v => !supported.includes(v));
+let result = { current_version: currentVersion(), target_version: target, current_session_formats: formats, target_session_formats: supported, compatible: supported.length > 0 && incompatible.length === 0, reason: '' };
+if (!supported.length) result.reason = 'target session formats unknown';
+else if (incompatible.length) result.reason = 'unsupported session format: ' + incompatible.join(',');
+else if (!formats.length) { result.compatible = true; result.reason = 'no existing sessions'; }
+else result.reason = 'ok';
+if (flag('backup') && result.compatible) {
+  const dest = path.join(root, 'state/backups/dsh'); fs.mkdirSync(dest,{recursive:true});
+  const out = path.join(dest, `dsh-${result.current_version}-to-${target}-${new Date().toISOString().replace(/[-:]/g,'').slice(0,15)}.tar.gz`);
+  const { spawnSync } = await import('node:child_process');
+  const args = ['-czf', out, '-C', root];
+  for (const rel of ['state/dsh/home/sessions','state/dsh/home/profiles','plugins']) if (fs.existsSync(path.join(root,rel))) args.push(rel);
+  if (fs.existsSync(manifest)) args.push(path.relative(root, manifest));
+  spawnSync('tar', args, {stdio:'ignore'}); fs.chmodSync(out, 0o600); result.backup = out;
+}
+console.log(flag('json') ? JSON.stringify(result,null,2) : result.reason);
+process.exit(result.compatible ? 0 : 2);
