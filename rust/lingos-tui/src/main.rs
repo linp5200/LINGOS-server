@@ -1618,7 +1618,7 @@ fn main() -> io::Result<()> {
                     let y = size.y as usize + (size.height as usize).saturating_sub(h) / 2;
                     if row == y + 3 && col >= x + 2 && col <= x + 7 {
                         app.confirm_delete = false; app.appcenter_confirm = false;
-                    } else if row == y + 3 && col >= x + 12 && col <= x + 17 {
+                    } else if row == y + 3 && col >= x + 12 && col <= x + 22 {
                         if app.confirm_delete { app.delete_session(); }
                         else if app.appcenter_confirm {
                             if let Some(a) = app.apps_meta.get(app.appcenter_selected) {
