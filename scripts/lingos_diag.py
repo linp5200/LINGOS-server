@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""LINGOS 诊断收集与导出（EOC / 启动 / 进程 / 内存 / cgroup / 日志）。"""
+from __future__ import annotations
+import argparse, json, os, re, subprocess, tarfile, tempfile, time
+from pathlib import Path
+
+SECRET_RE = re.compile(r"(?i)\b(token|api[_-]?key|secret|password|passwd|authorization)\b(\s*[:=]\s*)([^\s,;]+)")
+
+def redact(text: str) -> str:
+    return SECRET_RE.sub(lambda m: m.group(1) + m.group(2) + "***", text)
+
+def read_text(path: str, limit: int = 0) -> str | None:
+    try:
+        t = Path(path).read_text(encoding="utf-8", errors="replace")
+        return redact(t[-limit:] if limit else t)
+    except Exception as e:
+        return None
+
+def tail_file(path: Path, n: int = 200, max_bytes: int = 65536) -> str | None:
+    try:
+        data = path.read_bytes()[-max_bytes:]
+        txt = data.decode("utf-8", "replace")
+        return redact("\n".join(txt.splitlines()[-n:]))
+    except Exception:
+        return None
+
+def collect(root: Path) -> dict:
+    data: dict = {
+        "schema": "lingos-diagnostic/v1",
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "root": str(root),
+        "build_version": (root / "VERSION").read_text().strip() if (root / "VERSION").is_file() else None,
+        "boot_id": read_text("/proc/sys/kernel/random/boot_id"),
+        "uptime": read_text("/proc/uptime"),
+        "loadavg": read_text("/proc/loadavg"),
+        "uname": " ".join(os.uname()),
+        "eoc_last": {},
+        "exit_status": read_text(str(root / "state/exit_status.json")) or "",
+        "meminfo": read_text("/proc/meminfo") or "",
+        "cgroup": {},
+        "kernel": {},
+        "logs": {},
+        "errors": [],
+    }
+    try:
+        data["eoc_last"] = json.loads((root / "state/eoc_last.json").read_text())
+    except Exception:
+        pass
+    try:
+        data["meminfo"] = "\n".join((read_text("/proc/meminfo") or "").splitlines()[:20])
+    except Exception:
+        pass
+    # cgroup v2 (best effort)
+    cg = Path("/sys/fs/cgroup")
+    for name in ("memory.current", "memory.max", "memory.events", "memory.stat", "cpu.stat"):
+        p = cg / name
+        try:
+            if p.is_file():
+                data["cgroup"][name] = read_text(str(p))
+        except Exception:
+            data["cgroup"][name] = "unavailable"
+    # kernel logs (permission may fail)
+    try:
+        p = subprocess.run(["dmesg"], capture_output=True, text=True, timeout=3)
+        if p.returncode == 0:
+            data["kernel"]["dmesg_tail"] = redact("\n".join(p.stdout.splitlines()[-200:]))
+        else:
+            data["kernel"]["dmesg_error"] = redact((p.stderr or "dmesg failed")[:300])
+    except Exception as e:
+        data["kernel"]["dmesg_error"] = f"unavailable: {type(e).__name__}"
+    pstore = Path("/sys/fs/pstore")
+    data["kernel"]["pstore_available"] = pstore.is_dir()
+    if pstore.is_dir():
+        try:
+            data["kernel"]["pstore_files"] = [x.name for x in pstore.iterdir()][:50]
+        except Exception:
+            pass
+    # log tails
+    logdirs = [root / "logs", Path("/var/log/lingos")]
+    for d in logdirs:
+        if d.is_dir():
+            for f in sorted(d.glob("*.log"))[:20]:
+                data["logs"][str(f)] = tail_file(f)
+    return data
+
+def export_archive(root: Path, data: dict) -> Path:
+    dest = root / "state" / "diagnostics"
+    dest.mkdir(parents=True, exist_ok=True)
+    out = dest / ("lingos-diagnostic-" + time.strftime("%Y%m%d-%H%M%S") + ".tar.gz")
+    with tempfile.TemporaryDirectory() as td:
+        tdp = Path(td)
+        (tdp / "diagnostic.json").write_text(json.dumps(data, ensure_ascii=False, indent=2))
+        if data.get("kernel", {}).get("dmesg_tail"):
+            (tdp / "dmesg.txt").write_text(data["kernel"]["dmesg_tail"])
+        for i, (path, text) in enumerate((data.get("logs") or {}).items()):
+            if text:
+                (tdp / f"log-{i}.txt").write_text(f"# {path}\n{text}")
+        with tarfile.open(out, "w:gz") as tf:
+            for f in tdp.iterdir():
+                tf.add(f, arcname=f.name)
+    try:
+        os.chmod(out, 0o600)
+    except OSError:
+        pass
+    return out
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="LINGOS diagnostics")
+    ap.add_argument("--root", default="/LINGOS")
+    ap.add_argument("--export", action="store_true", help="write tar.gz and print path")
+    ap.add_argument("--json", action="store_true", help="print JSON")
+    a = ap.parse_args()
+    root = Path(a.root)
+    data = collect(root)
+    if a.export:
+        try:
+            print(str(export_archive(root, data)))
+            return 0
+        except Exception as e:
+            print(f"diagnostic export failed: {e}", file=__import__('sys').stderr)
+            return 1
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
