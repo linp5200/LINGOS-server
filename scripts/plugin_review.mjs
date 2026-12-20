@@ -4,7 +4,7 @@ function arg(n,d=''){const i=process.argv.indexOf('--'+n);return i>=0?(process.a
 const root=arg('root','/LINGOS'); const file=path.join(root,'state/plugin_reviews.json');
 const load=()=>{try{const d=JSON.parse(fs.readFileSync(file,'utf8'));return Array.isArray(d)?d:[]}catch{return[]}};
 const save=(r)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify(r,null,2)+'\n');try{fs.chmodSync(file,0o600)}catch{}};
-const cmd=process.argv[2];
+const cmd=process.argv.slice(2).find(x=>['record','list','check'].includes(x))||'';
 if(cmd==='record'){
  const r={plugin:arg('plugin'),version:arg('version'),hash:arg('hash'),method:arg('method'),verdict:arg('verdict'),findings:arg('findings'),reviewer:arg('reviewer'),timestamp:new Date().toISOString()};
  if(!['human','market','ai-ci'].includes(r.method)){console.error('invalid method');process.exit(2)}
