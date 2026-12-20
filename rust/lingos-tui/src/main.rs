@@ -1708,8 +1708,8 @@ fn main() -> io::Result<()> {
                 if app.confirm_delete || app.appcenter_confirm {
                     let w = size.width.min(58).max(20) as usize;
                     let h = 5usize.min(size.height as usize);
-                    let x = size.x as usize + (size.width as usize).saturating_sub(w) / 2;
-                    let y = size.y as usize + (size.height as usize).saturating_sub(h) / 2;
+                    let x = (size.width as usize).saturating_sub(w) / 2;
+                    let y = (size.height as usize).saturating_sub(h) / 2;
                     if row == y + 3 && col >= x + 2 && col <= x + 7 {
                         app.confirm_delete = false; app.appcenter_confirm = false;
                     } else if row == y + 3 && col >= x + 12 && col <= x + 22 {
