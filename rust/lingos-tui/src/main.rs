@@ -291,13 +291,13 @@ impl Api {
 
 enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String), Error(String) }
 enum ConfigRollback { Model(String), Thinking(String), Tools(bool), ThinkingShow(bool), ToolCard(String), ThinkingCard(String) }
-enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String>, gen: u64 }, Mcp(Result<serde_json::Value, String>, u64), AppCenter(Option<serde_json::Value>, Option<serde_json::Value>), AppAction(Result<serde_json::Value, String>, String), Notice(Result<serde_json::Value, String>, String), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Refresh { apps: Vec<String>, health: String, authed: bool, gen: u64 }, Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>, u64), SessionDelete(Result<serde_json::Value, String>, u64), SessionRename(Result<serde_json::Value, String>, String, u64), Ai { gen: u64, dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
+enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String>, gen: u64 }, Mcp(Result<serde_json::Value, String>, u64), AppCenter(Option<serde_json::Value>, Option<serde_json::Value>), AppAction(Result<serde_json::Value, String>, String), Notice(Result<serde_json::Value, String>, String), DshPlugins(Option<serde_json::Value>), DshAction(Result<serde_json::Value, String>, String), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Refresh { apps: Vec<String>, health: String, authed: bool, gen: u64 }, Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>, u64), SessionDelete(Result<serde_json::Value, String>, u64), SessionRename(Result<serde_json::Value, String>, String, u64), Ai { gen: u64, dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
-struct App { api: Api, mouse_enabled: bool, launcher_page: usize, tick: u64, last_mode: String, transition: u8, apps_meta: Vec<serde_json::Value>, catalog: Vec<serde_json::Value>, info_value: Option<serde_json::Value>, appcenter_selected: usize, appcenter_editing: bool, appcenter_path: String, appcenter_confirm: bool, appcenter_saving: bool, appcenter_online: bool, catalog_selected: usize, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_input_focus: bool, ai_thinking_card: String, ai_tool_card: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, sandbox_busy: bool, mcp_action_busy: bool, info_gen: u64, mcp_gen: u64, apps: Vec<String>, selected: usize, message: String, cols: usize,
+struct App { api: Api, mouse_enabled: bool, launcher_page: usize, tick: u64, last_mode: String, transition: u8, apps_meta: Vec<serde_json::Value>, catalog: Vec<serde_json::Value>, info_value: Option<serde_json::Value>, appcenter_selected: usize, appcenter_editing: bool, appcenter_path: String, appcenter_confirm: bool, appcenter_saving: bool, appcenter_online: bool, catalog_selected: usize, dsh_installed: Vec<serde_json::Value>, dsh_available: Vec<serde_json::Value>, dsh_selected: usize, dsh_online: bool, dsh_busy: bool, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_input_focus: bool, ai_thinking_card: String, ai_tool_card: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, sandbox_busy: bool, mcp_action_busy: bool, info_gen: u64, mcp_gen: u64, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
     ai_history: Vec<(String, String)>, ai_input: String, ai_events: Vec<serde_json::Value>, ai_index: usize, ai_model: String, ai_thinking: String, mcp_pending: Vec<serde_json::Value>, mcp_selected: usize, mcp_offset: usize, info: Vec<String>, confirm_delete: bool, mcp_root_key: String, mcp_editing: bool, settings_items: Vec<(String, String)>, settings_selected: usize, settings_offset: usize, settings_editing: bool, settings_edit_value: String, renaming: bool, rename_value: String, ai_sessions: Vec<(String, String)>, sessions_selected: usize, sessions_offset: usize, session_filter: String, session_searching: bool, ai_scroll: u16, ai_follow: bool, info_scroll: u16, mcp_confirm: Option<bool>, ai_show_tools: bool, ai_show_thinking: bool, dsh_mode: String, dsh_workspace: String, workspace_editing: bool, workspace_value: String }
 impl App {
-    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, launcher_page: 0, tick: 0, last_mode: String::new(), transition: 0, apps_meta: Vec::new(), catalog: Vec::new(), info_value: None, appcenter_selected: 0, appcenter_editing: false, appcenter_path: String::new(), appcenter_confirm: false, appcenter_saving: false, appcenter_online: false, catalog_selected: 0, loads: Vec::new(), ai_busy: false, ai_rx: None, ai_pending_text: String::new(), ai_turn_session: String::new(), ai_input_focus: false, ai_thinking_card: "auto".into(), ai_tool_card: "auto".into(), ai_load_gen: 0, ai_loading: false, config_busy: false, settings_saving: false, refresh_gen: 0, session_gen: 0, sandbox_busy: false, mcp_action_busy: false, info_gen: 0, mcp_gen: 0, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
+    fn new(api: Api) -> Self { Self { api, mouse_enabled: true, launcher_page: 0, tick: 0, last_mode: String::new(), transition: 0, apps_meta: Vec::new(), catalog: Vec::new(), info_value: None, appcenter_selected: 0, appcenter_editing: false, appcenter_path: String::new(), appcenter_confirm: false, appcenter_saving: false, appcenter_online: false, catalog_selected: 0, dsh_installed: Vec::new(), dsh_available: Vec::new(), dsh_selected: 0, dsh_online: false, dsh_busy: false, loads: Vec::new(), ai_busy: false, ai_rx: None, ai_pending_text: String::new(), ai_turn_session: String::new(), ai_input_focus: false, ai_thinking_card: "auto".into(), ai_tool_card: "auto".into(), ai_load_gen: 0, ai_loading: false, config_busy: false, settings_saving: false, refresh_gen: 0, session_gen: 0, sandbox_busy: false, mcp_action_busy: false, info_gen: 0, mcp_gen: 0, apps: Vec::new(), selected: 0, message: String::new(), cols: 3,
         mode: "apps", ai_title: String::new(), ai_session: String::new(), ai_history: Vec::new(), ai_input: String::new(), ai_events: Vec::new(), ai_index: 0, ai_model: "deepseek-v4-flash".into(), ai_thinking: "auto".into(), mcp_pending: Vec::new(), mcp_selected: 0, mcp_offset: 0, info: Vec::new(), confirm_delete: false, mcp_root_key: String::new(), mcp_editing: false, settings_items: Vec::new(), settings_selected: 0, settings_offset: 0, settings_editing: false, settings_edit_value: String::new(), renaming: false, rename_value: String::new(), ai_sessions: Vec::new(), sessions_selected: 0, sessions_offset: 0, session_filter: String::new(), session_searching: false, ai_scroll: 0, ai_follow: true, info_scroll: 0, mcp_confirm: None, ai_show_tools: true, ai_show_thinking: true, dsh_mode: String::new(), dsh_workspace: String::new(), workspace_editing: false, workspace_value: String::new() } }
     fn refresh(&mut self) {
         self.apps = self.api.apps();
@@ -488,6 +488,18 @@ impl App {
         self.load_ai();
         self.message = format!("切换到会话：{}", self.ai_title);
     }
+    fn load_dsh_plugins(&mut self) {
+        self.mode = "dshplugins"; self.message = "加载 DSH 插件…".into(); self.dsh_busy = false;
+        let api = self.api.clone(); let (tx, rx) = mpsc::channel(); self.loads.push(rx);
+        std::thread::spawn(move || { let v = api.get("/api/dsh/plugins").ok(); let _ = tx.send(LoadUpdate::DshPlugins(v)); });
+    }
+    fn dsh_plugin_action(&mut self, path: &str, pkg: &str, msg: &str) {
+        if self.dsh_busy { return; }
+        self.dsh_busy = true; self.message = "提交 DSH 插件操作…".into();
+        let api = self.api.clone(); let path = path.to_string(); let pkg = pkg.to_string(); let msg = msg.to_string();
+        let (tx, rx) = mpsc::channel(); self.loads.push(rx);
+        std::thread::spawn(move || { let r = api.post(&path, serde_json::json!({"package": pkg})); let _ = tx.send(LoadUpdate::DshAction(r, msg)); });
+    }
     fn load_appcenter(&mut self) {
         self.mode = "appcenter";
         self.message = "加载应用中心…".into();
@@ -672,6 +684,20 @@ impl App {
                     Ok(_) => { self.message = ok_msg; self.load_appcenter(); }
                     Err(e) => self.message = format!("应用操作失败：{e}"),
                 }
+                return;
+            }
+            LoadUpdate::DshAction(result, msg) => {
+                self.dsh_busy = false;
+                match result { Ok(_) => { self.message = msg; self.load_dsh_plugins(); }, Err(e) => self.message = format!("DSH 插件操作失败：{e}") }
+                return;
+            }
+            LoadUpdate::DshPlugins(v) => {
+                if let Some(v) = v {
+                    self.dsh_installed = v.get("installed").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+                    self.dsh_available = v.get("available").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+                }
+                self.dsh_selected = self.dsh_selected.min(if self.dsh_online { self.dsh_available.len() } else { self.dsh_installed.len() }.saturating_sub(1));
+                self.message.clear();
                 return;
             }
             LoadUpdate::AppCenter(v, c) => {
@@ -1061,6 +1087,33 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             f.render_widget(footer, chunks[2]);
             return;
         }
+        if app.mode == "dshplugins" {
+            let mut lines = vec![Line::styled("DSH 插件市场", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))];
+            if app.dsh_online {
+                lines.push(Line::styled("白名单可安装", Style::default().fg(Color::Yellow)));
+                for (i, x) in app.dsh_available.iter().enumerate() {
+                    let name = x.as_str().unwrap_or("插件");
+                    let mark = if i == app.dsh_selected { "▍" } else { " " };
+                    lines.push(Line::styled(format!("{mark} {name}"), Style::default()));
+                }
+                if app.dsh_available.is_empty() { lines.push(Line::styled("  没有允许安装的 DSH 插件", Style::default().fg(Color::DarkGray))); }
+            } else {
+                lines.push(Line::styled("已安装", Style::default().fg(Color::Yellow)));
+                for (i, x) in app.dsh_installed.iter().enumerate() {
+                    let name = x.get("name").and_then(|v| v.as_str()).unwrap_or("插件");
+                    let path = x.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                    let mark = if i == app.dsh_selected { "▍" } else { " " };
+                    lines.push(Line::styled(format!("{mark} {name}  {}", clip_display(path, 40)), Style::default()));
+                }
+                if app.dsh_installed.is_empty() { lines.push(Line::styled("  未安装 DSH 插件", Style::default().fg(Color::DarkGray))); }
+            }
+            if !app.message.is_empty() { lines.push(Line::styled(format!("状态：{}", app.message), Style::default().fg(Color::Yellow))); }
+            let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" DSH 插件 · ↑↓ 选择 · Tab 切换 · Esc 返回 "));
+            f.render_widget(body, chunks[1]);
+            let footer = if app.dsh_online { " [Tab 已安装] [i 安装选中插件] [Esc 返回]" } else { " [Tab 可安装] [x 卸载选中插件] [Esc 返回]" };
+            f.render_widget(Paragraph::new(footer).block(Block::default().borders(Borders::ALL)), chunks[2]);
+            return;
+        }
         if app.mode == "appcenter" {
             let mut lines: Vec<Line> = Vec::new();
             lines.push(Line::styled("已安装应用", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
@@ -1090,7 +1143,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             if !app.message.is_empty() { lines.push(Line::styled(format!("状态：{}", app.message), Style::default().fg(Color::Yellow))); }
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 应用中心 · ↑↓ 选择 · Esc 返回 "));
             f.render_widget(body, chunks[1]);
-            let footer = if app.appcenter_online { " [Tab 已安装] [i 安装在线应用] [↑↓ 选择] [Esc 返回]".to_string() } else { " [Tab 在线商店] [i 本地导入] [t 启停] [x 卸载] [Esc 返回]".to_string() };
+            let footer = if app.appcenter_online { " [Tab 已安装] [i 安装在线应用] [↑↓ 选择] [Esc 返回]".to_string() } else { " [Tab 在线商店] [i 本地导入] [t 启停] [x 卸载] [d DSH 插件] [Esc 返回]".to_string() };
             f.render_widget(Paragraph::new(footer).block(Block::default().borders(Borders::ALL)), chunks[2]);
             if app.appcenter_confirm { modal(f, "确认卸载应用", "将卸载本地插件。", "确认卸载"); }
             return;
@@ -1422,6 +1475,25 @@ fn main() -> io::Result<()> {
                 }
                 continue;
             }
+            if app.mode == "dshplugins" {
+                match k.code {
+                    KeyCode::Esc | KeyCode::Char('q') => { app.mode = "appcenter"; app.message.clear(); }
+                    KeyCode::Tab => { app.dsh_online = !app.dsh_online; app.dsh_selected = 0; }
+                    KeyCode::Up | KeyCode::Char('k') => app.dsh_selected = app.dsh_selected.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        let n = if app.dsh_online { app.dsh_available.len() } else { app.dsh_installed.len() };
+                        app.dsh_selected = (app.dsh_selected + 1).min(n.saturating_sub(1));
+                    }
+                    KeyCode::Char('i') if app.dsh_online => {
+                        if let Some(x) = app.dsh_available.get(app.dsh_selected) { let pkg = x.as_str().unwrap_or("").to_string(); app.dsh_plugin_action("/api/dsh/plugins/install", &pkg, "DSH 插件已安装"); }
+                    }
+                    KeyCode::Char('x') if !app.dsh_online => {
+                        if let Some(x) = app.dsh_installed.get(app.dsh_selected) { let pkg = x.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(); app.dsh_plugin_action("/api/dsh/plugins/remove", &pkg, "DSH 插件已卸载"); }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             if app.mode == "appcenter" {
                 if app.appcenter_editing {
                     match k.code {
@@ -1448,6 +1520,7 @@ fn main() -> io::Result<()> {
                         else { app.appcenter_selected = (app.appcenter_selected + 1).min(app.apps_meta.len().saturating_sub(1)); }
                         app.appcenter_confirm = false;
                     }
+                    KeyCode::Char('d') => { app.load_dsh_plugins(); }
                     KeyCode::Tab => { app.appcenter_online = !app.appcenter_online; app.appcenter_confirm = false; }
                     KeyCode::Char('i') => {
                         if app.appcenter_online {
