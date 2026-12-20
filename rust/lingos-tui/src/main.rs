@@ -291,7 +291,7 @@ impl Api {
 
 enum AiUpdate { Progress(Vec<serde_json::Value>), Session(String), Done(String), Error(String) }
 enum ConfigRollback { Model(String), Thinking(String), Tools(bool), ThinkingShow(bool), ToolCard(String), ThinkingCard(String) }
-enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String>, gen: u64 }, Mcp(Result<serde_json::Value, String>, u64), AppCenter(Option<serde_json::Value>, Option<serde_json::Value>), AppAction(Result<serde_json::Value, String>, String), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Refresh { apps: Vec<String>, health: String, authed: bool, gen: u64 }, Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>, u64), SessionDelete(Result<serde_json::Value, String>, u64), SessionRename(Result<serde_json::Value, String>, String, u64), Ai { gen: u64, dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
+enum LoadUpdate { Info { mode: &'static str, result: Result<serde_json::Value, String>, gen: u64 }, Mcp(Result<serde_json::Value, String>, u64), AppCenter(Option<serde_json::Value>, Option<serde_json::Value>), AppAction(Result<serde_json::Value, String>, String), Notice(Result<serde_json::Value, String>, String), McpAction(Result<serde_json::Value, String>, bool), Settings(Result<serde_json::Value, String>, String, String), Sandbox(Result<serde_json::Value, String>), Refresh { apps: Vec<String>, health: String, authed: bool, gen: u64 }, Config { result: Result<serde_json::Value, String>, success: String, rollback: ConfigRollback }, SessionNew(Result<serde_json::Value, String>, u64), SessionDelete(Result<serde_json::Value, String>, u64), SessionRename(Result<serde_json::Value, String>, String, u64), Ai { gen: u64, dsh: Option<serde_json::Value>, settings: Option<serde_json::Value>, sessions: Option<serde_json::Value>, detail: Option<serde_json::Value>, index: usize } }
 
 struct App { api: Api, mouse_enabled: bool, launcher_page: usize, tick: u64, last_mode: String, transition: u8, apps_meta: Vec<serde_json::Value>, catalog: Vec<serde_json::Value>, info_value: Option<serde_json::Value>, appcenter_selected: usize, appcenter_editing: bool, appcenter_path: String, appcenter_confirm: bool, appcenter_saving: bool, appcenter_online: bool, catalog_selected: usize, loads: Vec<mpsc::Receiver<LoadUpdate>>, ai_busy: bool, ai_rx: Option<mpsc::Receiver<AiUpdate>>, ai_pending_text: String, ai_turn_session: String, ai_thinking_card: String, ai_tool_card: String, ai_load_gen: u64, ai_loading: bool, config_busy: bool, settings_saving: bool, refresh_gen: u64, session_gen: u64, sandbox_busy: bool, mcp_action_busy: bool, info_gen: u64, mcp_gen: u64, apps: Vec<String>, selected: usize, message: String, cols: usize,
     mode: &'static str, ai_title: String, ai_session: String,
@@ -662,6 +662,10 @@ impl App {
                 }
                 return;
             }
+            LoadUpdate::Notice(result, ok_msg) => {
+                match result { Ok(_) => self.message = ok_msg, Err(e) => self.message = format!("操作失败：{e}") }
+                return;
+            }
             LoadUpdate::AppAction(result, ok_msg) => {
                 self.appcenter_saving = false;
                 match result {
@@ -1000,7 +1004,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             } else if !app.message.is_empty() { format!("状态：{} ", app.message) } else { String::new() };
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(format!(" 设置 · {}· ↑↓ 选择 · e 编辑 · r 刷新 · Esc 返回 ", edit_title)));
             f.render_widget(body, chunks[1]);
-            f.render_widget(Paragraph::new("敏感值显示为 *** · Esc/q 或点击页脚返回").block(Block::default().borders(Borders::ALL)), chunks[2]);
+            f.render_widget(Paragraph::new("敏感值显示为 *** · t 测试邮件 · Esc/q 或点击页脚返回").block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
         if app.mode == "dsh" {
@@ -1327,6 +1331,11 @@ fn main() -> io::Result<()> {
                                 std::thread::spawn(move || { let result = api.post("/api/settings", body); let _ = tx.send(LoadUpdate::Settings(result, k, v)); });
                             } else { app.message = "按 e 编辑此值".into(); }
                         }
+                    }
+                    KeyCode::Char('t') => {
+                        app.message = "发送测试邮件中…".into();
+                        let api = app.api.clone(); let (tx, rx) = mpsc::channel(); app.loads.push(rx);
+                        std::thread::spawn(move || { let result = api.post("/api/notify/test", serde_json::json!({"channel": "email"})); let _ = tx.send(LoadUpdate::Notice(result, "测试邮件请求已完成".into())); });
                     }
                     KeyCode::Char('r') => app.load_info("/api/settings", "settings"),
                     KeyCode::Char('e') => {
