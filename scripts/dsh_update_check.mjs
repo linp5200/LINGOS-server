@@ -32,7 +32,7 @@ else if (!formats.length) { result.compatible = true; result.reason = 'no existi
 else result.reason = 'ok';
 if (flag('restore')) {
   const { spawnSync } = await import('node:child_process');
-  const archive = get('restore');
+  const archive = arg('restore');
   const allowed = path.resolve(root, 'state/backups/dsh');
   const abs = path.resolve(archive);
   if (!archive || !abs.startsWith(allowed + path.sep) || !fs.existsSync(abs)) { console.error('restore archive must be under state/backups/dsh'); process.exit(2); }
