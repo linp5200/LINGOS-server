@@ -277,6 +277,12 @@ void exit_status_record_eoc(int code, const char *reason, const char *detail) {
     FILE *fp = fopen(path, "w");
     if (!fp) return;
     char eoc[64]; eoc_format(code, eoc, sizeof(eoc));
+    const char *symbol = "LINGOS_BOOT_ERROR";
+    if (code == EOC_BOOT_UNEXPECTED_SHUTDOWN) symbol = "LINGOS_BOOT_UNEXPECTED_SHUTDOWN";
+    else if (code == EOC_BOOT_AUTO_REPAIR_FAILED) symbol = "LINGOS_BOOT_AUTO_REPAIR_FAILED";
+    char boot_id[128] = {0};
+    FILE *bf = fopen("/proc/sys/kernel/random/boot_id", "r");
+    if (bf) { if (fgets(boot_id, sizeof(boot_id), bf)) { char *nl = strchr(boot_id, '\n'); if (nl) *nl = '\0'; } fclose(bf); }
     time_t now = time(NULL);
     char ts[32] = {0};
     struct tm *tm_now = localtime(&now);
@@ -285,12 +291,13 @@ void exit_status_record_eoc(int code, const char *reason, const char *detail) {
     fprintf(fp, "  \"eoc\": \"%s\",\n", eoc);
     fprintf(fp, "  \"code\": %d,\n", code);
     fprintf(fp, "  \"category\": \"%s\",\n", eoc_category(code));
-    fprintf(fp, "  \"symbol\": \"LINGOS_BOOT_UNEXPECTED_SHUTDOWN\",\n");
+    fprintf(fp, "  \"symbol\": \"%s\",\n", symbol);
     fprintf(fp, "  \"severity\": \"warning\",\n");
     fprintf(fp, "  \"reason\": \"%s\",\n", reason ? reason : "UNKNOWN");
     fprintf(fp, "  \"detail\": \"%s\",\n", detail ? detail : "");
     fprintf(fp, "  \"last_exit_code\": %d,\n", status ? status->last_exit_code : 0);
     fprintf(fp, "  \"crash_count\": %d,\n", status ? status->crash_count : 0);
+    fprintf(fp, "  \"boot_id\": \"%s\",\n", boot_id);
     fprintf(fp, "  \"timestamp\": \"%s\",\n", ts);
     fprintf(fp, "  \"component\": \"exit_status\",\n");
     fprintf(fp, "  \"stage\": \"boot-check\"\n");
