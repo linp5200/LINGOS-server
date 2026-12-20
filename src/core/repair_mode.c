@@ -271,7 +271,12 @@ int repair_mode_run(void) {
             exit_status_format_message(status, "zh", diag, sizeof(diag));
             uart_puts(COLOR_YELLOW);
             uart_puts(tr("\nAuto repair failed.\n", "\n自动修复失败。\n"));
-            uart_puts(tr("Error code: EOC-BOOT-80022\n", "错误代码：EOC-BOOT-80022\n"));
+            char fail_eoc[64];
+            eoc_format(EOC_BOOT_AUTO_REPAIR_FAILED, fail_eoc, sizeof(fail_eoc));
+            exit_status_record_eoc(EOC_BOOT_AUTO_REPAIR_FAILED, "AUTO_REPAIR_FAILED", "auto repair and backup restore failed");
+            uart_puts(tr("Error code: ", "错误代码："));
+            uart_puts(fail_eoc);
+            uart_puts("\n");
             uart_puts(diag);
             uart_puts(tr("\nDiagnostic data:\nstate=exit_status.json logs=/var/log/lingos\n", "\n诊断数据：state=exit_status.json 日志=/var/log/lingos\n"));
             uart_puts(tr("Press Enter to continue...\n", "按 Enter 继续...\n"));

@@ -157,6 +157,7 @@ int exit_status_init(exit_status_t *status) {
                 status->first_crash_time = time(NULL);
             }
             status->is_clean_exit = 0;
+            exit_status_record_eoc(EOC_BOOT_UNEXPECTED_SHUTDOWN, "UNEXPECTED_SHUTDOWN", "previous run did not complete clean shutdown");
         } else {
             /* 上次正常退出，重置崩溃计数 */
             status->crash_count = 0;
@@ -266,6 +267,35 @@ const exit_status_t* exit_status_get(void) {
         exit_status_init(NULL);
     }
     return &g_status;
+}
+
+void exit_status_record_eoc(int code, const char *reason, const char *detail) {
+    const exit_status_t *status = exit_status_get();
+    char path[512];
+    const char *root = lingos_data_root();
+    safe_snprintf(path, sizeof(path), "%s/state/eoc_last.json", root);
+    FILE *fp = fopen(path, "w");
+    if (!fp) return;
+    char eoc[64]; eoc_format(code, eoc, sizeof(eoc));
+    time_t now = time(NULL);
+    char ts[32] = {0};
+    struct tm *tm_now = localtime(&now);
+    if (tm_now) strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S", tm_now);
+    fprintf(fp, "{\n");
+    fprintf(fp, "  \"eoc\": \"%s\",\n", eoc);
+    fprintf(fp, "  \"code\": %d,\n", code);
+    fprintf(fp, "  \"category\": \"%s\",\n", eoc_category(code));
+    fprintf(fp, "  \"symbol\": \"LINGOS_BOOT_UNEXPECTED_SHUTDOWN\",\n");
+    fprintf(fp, "  \"severity\": \"warning\",\n");
+    fprintf(fp, "  \"reason\": \"%s\",\n", reason ? reason : "UNKNOWN");
+    fprintf(fp, "  \"detail\": \"%s\",\n", detail ? detail : "");
+    fprintf(fp, "  \"last_exit_code\": %d,\n", status ? status->last_exit_code : 0);
+    fprintf(fp, "  \"crash_count\": %d,\n", status ? status->crash_count : 0);
+    fprintf(fp, "  \"timestamp\": \"%s\",\n", ts);
+    fprintf(fp, "  \"component\": \"exit_status\",\n");
+    fprintf(fp, "  \"stage\": \"boot-check\"\n");
+    fprintf(fp, "}\n");
+    fclose(fp);
 }
 
 void exit_status_format_message(const exit_status_t *status,

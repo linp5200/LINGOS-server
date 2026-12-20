@@ -80,6 +80,14 @@ void exit_status_clear_abnormal(void);
 const exit_status_t* exit_status_get(void);
 
 /**
+ * @brief 写入最近一次 EOC 诊断记录到 state/eoc_last.json
+ * @param code 5 位 EOC 数字码
+ * @param reason 原因分类
+ * @param detail 开发者诊断摘要
+ */
+void exit_status_record_eoc(int code, const char *reason, const char *detail);
+
+/**
  * @brief 获取退出状态的友好描述
  * @param status 退出状态结构指针
  * @param lang 语言 ("en" 或 "zh")
