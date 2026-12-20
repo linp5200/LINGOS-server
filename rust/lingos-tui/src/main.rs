@@ -729,7 +729,7 @@ impl App {
             else if name.contains("场景") { self.load_info("/api/scenes", "scenes"); }
             else if name.contains("安全") { self.load_info("/api/security", "security"); }
             else if name.contains("概览") { self.load_info("/api/health", "overview"); }
-            else { self.message = format!("原型：打开 {}（Rust 页面迁移中）", name); }
+            else { self.message = format!("暂不支持打开 {}（当前版本尚未提供该应用页面）", name); }
         }
     }
     fn poll_ai(&mut self) {
@@ -957,7 +957,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let visible = chunks[1].height.saturating_sub(2) as usize;
             let max_scroll = wrapped.len().saturating_sub(visible) as u16;
             if app.ai_follow { app.ai_scroll = max_scroll; } else { app.ai_scroll = app.ai_scroll.min(max_scroll); }
-            let body = Paragraph::new(wrapped).scroll((app.ai_scroll, 0)).block(Block::default().borders(Borders::ALL).title(" AI 对话 · Rust 原型 "));
+            let body = Paragraph::new(wrapped).scroll((app.ai_scroll, 0)).block(Block::default().borders(Borders::ALL).title(" AI 对话 "));
             f.render_widget(body, chunks[1]);
             let input_width = chunks[2].width.saturating_sub(2) as usize;
             let btn = "[发送]";
@@ -973,7 +973,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
         if app.mode == "help" {
             let body = Paragraph::new("方向键 / j k：选择\nEnter：打开当前 App\n鼠标：点击 App、点击左上角查看工作区/权限\nq：退出\nr：刷新\nw：工作区/权限页\nM：开关鼠标捕获（关闭后可拖选复制）\n?：关闭帮助\n\nAI 页面：Ctrl-N 新会话 · Ctrl-L 会话列表 · Ctrl-S 切换\nCtrl-R 重命名 · Ctrl-D 删除 · Ctrl-O 模型 · Ctrl-T 思考\nCtrl-E 工具显示 · Ctrl-H 思考链显示 · g 输入 root key\nEsc 返回\n\nPython TUI：./lingos tui --backend python 或 LINGOS_TUI_BACKEND=python").wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" 帮助 · Esc / ? 返回 "));
             f.render_widget(body, chunks[1]);
-            f.render_widget(Paragraph::new("Rust TUI 原型").block(Block::default().borders(Borders::ALL)), chunks[2]);
+            f.render_widget(Paragraph::new("LINGOS").block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
         if app.mode == "settings" {
@@ -1017,7 +1017,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             return;
         }
         if app.mode == "devices" || app.mode == "system" || app.mode == "files" || app.mode == "scenes" || app.mode == "security" || app.mode == "overview" {
-            let title = match app.mode { "devices" => "设备（只读原型）", "system" => "系统诊断（只读原型）", "files" => "文件（只读原型）", "scenes" => "场景（只读原型）", "security" => "安全（只读原型）", _ => "概览（只读原型）" };
+            let title = match app.mode { "devices" => "设备", "system" => "系统诊断", "files" => "文件", "scenes" => "场景", "security" => "安全", _ => "概览" };
             let raw: Vec<Line> = if let Some(v) = &app.info_value { human_json_lines(v) } else { app.info.iter().map(|x| Line::raw(x.clone())).collect() };
             let wrapped = wrap_lines(&raw, chunks[1].width.saturating_sub(2) as usize);
             let visible = chunks[1].height.saturating_sub(2) as usize;
@@ -1026,7 +1026,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             let body = Paragraph::new(wrapped).scroll((app.info_scroll, 0))
                 .block(Block::default().borders(Borders::ALL).title(format!(" {} · ↑↓ PgUp/PgDn 滚动 · Esc 返回 ", title)));
             f.render_widget(body, chunks[1]);
-            f.render_widget(Paragraph::new("Rust 原型：当前只读 · Esc/q 返回 · 鼠标点击页脚返回").block(Block::default().borders(Borders::ALL)), chunks[2]);
+            f.render_widget(Paragraph::new("Esc/q 返回 · 点击页脚返回").block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
         if app.mode == "mcp" {
@@ -1223,7 +1223,7 @@ fn main() -> io::Result<()> {
             }
             let settings = status.get("settings");
             let sec = status.get("security");
-            println!("\n=== LINGOS 首次配置（Rust TUI）===");
+            println!("\n=== LINGOS 首次配置 ===");
             let mut done = false;
             for _ in 0..3 {
                 let language = ask("语言 zh/en", settings.and_then(|s| s.get("language")).and_then(|x| x.as_str()).filter(|s| !s.is_empty()).unwrap_or("zh"));
