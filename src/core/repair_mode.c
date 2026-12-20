@@ -232,6 +232,24 @@ static int do_ignore_continue(void) {
 /* ============================================================
  * 核心 API 实现
  * ============================================================ */
+static void export_diagnostics_after_failure(void) {
+    const char *root = lingos_data_root();
+    char cmd[768];
+    safe_snprintf(cmd, sizeof(cmd), "%s/lingos-diag --root %s --export > /tmp/lingos-diag-path.txt 2>/dev/null", root, root);
+    int rc = system(cmd);
+    if (rc != 0) {
+        uart_puts(tr("Diagnostic export failed.\n", "诊断包导出失败（EOC-BOOT-80023）。\n"));
+        return;
+    }
+    FILE *fp = fopen("/tmp/lingos-diag-path.txt", "r");
+    char path[512] = {0};
+    if (fp) { if (fgets(path, sizeof(path), fp)) { char *nl = strchr(path, '\n'); if (nl) *nl = '\0'; } fclose(fp); }
+    uart_puts(tr("Diagnostic bundle: ", "诊断包："));
+    uart_puts(path[0] ? path : "(exported)");
+    uart_puts("\n");
+    uart_puts(tr("Diagnostic JSON: state/eoc_last.json, state/exit_status.json\n",
+                 "诊断数据：state/eoc_last.json、state/exit_status.json\n"));
+}
 int repair_mode_run(void) {
     LOG_INFO_T("RepairMode", "Run", "Enter", "starting repair mode");
 
@@ -274,6 +292,7 @@ int repair_mode_run(void) {
             char fail_eoc[64];
             eoc_format(EOC_BOOT_AUTO_REPAIR_FAILED, fail_eoc, sizeof(fail_eoc));
             exit_status_record_eoc(EOC_BOOT_AUTO_REPAIR_FAILED, "AUTO_REPAIR_FAILED", "auto repair and backup restore failed");
+            export_diagnostics_after_failure();
             uart_puts(tr("Error code: ", "错误代码："));
             uart_puts(fail_eoc);
             uart_puts("\n");
