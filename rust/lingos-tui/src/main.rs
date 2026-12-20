@@ -493,12 +493,12 @@ impl App {
         let api = self.api.clone(); let (tx, rx) = mpsc::channel(); self.loads.push(rx);
         std::thread::spawn(move || { let v = api.get("/api/dsh/plugins").ok(); let _ = tx.send(LoadUpdate::DshPlugins(v)); });
     }
-    fn dsh_plugin_action(&mut self, path: &str, pkg: &str, msg: &str) {
+    fn dsh_plugin_action(&mut self, path: &str, pkg: &str, msg: &str, force: bool, apply: bool) {
         if self.dsh_busy { return; }
         self.dsh_busy = true; self.message = "提交 DSH 插件操作…".into();
         let api = self.api.clone(); let path = path.to_string(); let pkg = pkg.to_string(); let msg = msg.to_string();
         let (tx, rx) = mpsc::channel(); self.loads.push(rx);
-        std::thread::spawn(move || { let r = api.post(&path, serde_json::json!({"package": pkg})); let _ = tx.send(LoadUpdate::DshAction(r, msg)); });
+        std::thread::spawn(move || { let r = api.post(&path, serde_json::json!({"package": pkg, "force": force, "apply": apply})); let _ = tx.send(LoadUpdate::DshAction(r, msg)); });
     }
     fn load_appcenter(&mut self) {
         self.mode = "appcenter";
@@ -1110,7 +1110,7 @@ fn draw(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) {
             if !app.message.is_empty() { lines.push(Line::styled(format!("状态：{}", app.message), Style::default().fg(Color::Yellow))); }
             let body = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" DSH 插件 · ↑↓ 选择 · Tab 切换 · Esc 返回 "));
             f.render_widget(body, chunks[1]);
-            let footer = if app.dsh_online { " [Tab 已安装] [i 安装选中插件] [Esc 返回]" } else { " [Tab 可安装] [x 卸载选中插件] [Esc 返回]" };
+            let footer = if app.dsh_online { " [Tab 已安装] [i 已审查安装] [f 强制隔离安装] [Esc 返回]" } else { " [Tab 可安装] [x 卸载选中插件] [Esc 返回]" };
             f.render_widget(Paragraph::new(footer).block(Block::default().borders(Borders::ALL)), chunks[2]);
             return;
         }
@@ -1485,10 +1485,13 @@ fn main() -> io::Result<()> {
                         app.dsh_selected = (app.dsh_selected + 1).min(n.saturating_sub(1));
                     }
                     KeyCode::Char('i') if app.dsh_online => {
-                        if let Some(x) = app.dsh_available.get(app.dsh_selected) { let pkg = x.as_str().unwrap_or("").to_string(); app.dsh_plugin_action("/api/dsh/plugins/install", &pkg, "DSH 插件已安装"); }
+                        if let Some(x) = app.dsh_available.get(app.dsh_selected) { let pkg = x.as_str().unwrap_or("").to_string(); app.dsh_plugin_action("/api/dsh/plugins/controlled-install", &pkg, "DSH 插件已安装", false, true); }
+                    }
+                    KeyCode::Char('f') if app.dsh_online => {
+                        if let Some(x) = app.dsh_available.get(app.dsh_selected) { let pkg = x.as_str().unwrap_or("").to_string(); app.dsh_plugin_action("/api/dsh/plugins/controlled-install", &pkg, "插件已进入隔离区，未加载执行", true, false); }
                     }
                     KeyCode::Char('x') if !app.dsh_online => {
-                        if let Some(x) = app.dsh_installed.get(app.dsh_selected) { let pkg = x.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(); app.dsh_plugin_action("/api/dsh/plugins/remove", &pkg, "DSH 插件已卸载"); }
+                        if let Some(x) = app.dsh_installed.get(app.dsh_selected) { let pkg = x.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(); app.dsh_plugin_action("/api/dsh/plugins/remove", &pkg, "DSH 插件已卸载", false, false); }
                     }
                     _ => {}
                 }
