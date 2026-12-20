@@ -2203,6 +2203,24 @@ class Handler(BaseHTTPRequestHandler):
             gw = getattr(self, "dsh_gateway", None)
             self._json(200, gw.health() if gw is not None else {"state": "not-installed", "enabled": False})
             return
+        if path == "/api/dsh/plugins":
+            if not self._require("admin"):
+                return
+            exe = self.store.root / "state" / "dsh" / "bin" / "dsh"
+            allow = [x.strip() for x in os.environ.get("LINGOS_DSH_PLUGIN_ALLOWLIST", "").split(",") if x.strip()]
+            if not exe.is_file():
+                self._json(200, {"installed": [], "available": allow, "error": "DSH runtime not installed"})
+                return
+            try:
+                p = subprocess.run([str(exe), "plugin", "--profile", "sdk-minimal", "list", "--json"], capture_output=True, text=True, timeout=15)
+                try:
+                    installed = json.loads(p.stdout or "[]")
+                except Exception:
+                    installed = []
+                self._json(200, {"installed": installed if isinstance(installed, list) else [], "available": allow})
+            except Exception as exc:
+                self._json(200, {"installed": [], "available": allow, "error": str(exc)[:160]})
+            return
         if path == "/api/dsh/turn":
             usr = self._require("admin")
             if not usr:
@@ -2998,6 +3016,26 @@ class Handler(BaseHTTPRequestHandler):
                 return
             ok, result = self._oobe_complete(usr2, body)
             self._json(200 if ok else 400, result)
+            return
+        if path in ("/api/dsh/plugins/install", "/api/dsh/plugins/remove"):
+            usr = self._require("admin")
+            if not usr:
+                return
+            pkg = str((body or {}).get("package") or (body or {}).get("id") or "").strip()
+            exe = self.store.root / "state" / "dsh" / "bin" / "dsh"
+            if not pkg or not exe.is_file():
+                self._json(400, {"error": "缺少 package 或 DSH runtime 不可用"})
+                return
+            allow = [x.strip() for x in os.environ.get("LINGOS_DSH_PLUGIN_ALLOWLIST", "").split(",") if x.strip()]
+            if path.endswith("/install") and pkg not in allow:
+                self._json(403, {"error": "DSH 插件不在允许安装的白名单中"})
+                return
+            action = "add" if path.endswith("/install") else "remove"
+            try:
+                p = subprocess.run([str(exe), "plugin", "--profile", "sdk-minimal", action, pkg], capture_output=True, text=True, timeout=60)
+                self._json(200 if p.returncode == 0 else 500, {"ok": p.returncode == 0, "output": (p.stdout or p.stderr or "")[-4000:]})
+            except Exception as exc:
+                self._json(500, {"error": str(exc)[:200]})
             return
         if path == "/api/dsh/sandbox":
             if usr["role"] != "admin":
