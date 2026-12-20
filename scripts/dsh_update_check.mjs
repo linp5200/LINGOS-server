@@ -9,7 +9,8 @@ const root = arg('root', '/LINGOS');
 const target = arg('target-version');
 const manifest = arg('manifest', path.join(root, 'lingos-release.json'));
 function currentVersion() {
-  const exe = path.join(root, 'state/dsh/bin/dsh');
+  let exe = path.join(root, 'state/dsh/bin/dsh');
+  try { const envText = fs.readFileSync(path.join(root, 'etc/lingos.env'), 'utf8'); const m = envText.match(/^LINGOS_DSH_BIN=(.+)$/m); if (m) exe = m[1].trim(); } catch {}
   if (!fs.existsSync(exe)) return 'unknown';
   try { return execFileSync(exe, ['--version'], {encoding:'utf8', timeout:10000}).trim().split(/\s+/).pop(); } catch { return 'unknown'; }
 }
