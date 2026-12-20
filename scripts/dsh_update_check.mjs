@@ -28,6 +28,8 @@ const incompatible = formats.filter(v => !supported.includes(v));
 const current_node = process.versions.node; const target_node = dsh.node?.[target] || '';
 function nodeOk(a,b){ if(!b) return false; const x=a.split('.').map(Number), y=b.split('.').map(Number); for(let i=0;i<3;i++){if((x[i]||0)>(y[i]||0))return true;if((x[i]||0)<(y[i]||0))return false;} return true; }
 let result = { current_version: currentVersion(), target_version: target, current_node, target_node, node_ok: nodeOk(current_node,target_node), target_npm: dsh.npm?.[target] || '', target_sdk: dsh.sdk?.[target] || '', current_session_formats: formats, target_session_formats: supported, compatible: supported.length > 0 && incompatible.length === 0, reason: '' };
+result.ready = result.compatible && result.node_ok;
+if (!result.node_ok) result.reason = 'target Node version not available';
 if (!supported.length) result.reason = 'target session formats unknown';
 else if (incompatible.length) result.reason = 'unsupported session format: ' + incompatible.join(',');
 else if (!formats.length) { result.compatible = true; result.reason = 'no existing sessions'; }
