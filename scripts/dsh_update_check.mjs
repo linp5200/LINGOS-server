@@ -30,6 +30,15 @@ if (!supported.length) result.reason = 'target session formats unknown';
 else if (incompatible.length) result.reason = 'unsupported session format: ' + incompatible.join(',');
 else if (!formats.length) { result.compatible = true; result.reason = 'no existing sessions'; }
 else result.reason = 'ok';
+if (flag('restore')) {
+  const { spawnSync } = await import('node:child_process');
+  const archive = get('restore');
+  const allowed = path.resolve(root, 'state/backups/dsh');
+  const abs = path.resolve(archive);
+  if (!archive || !abs.startsWith(allowed + path.sep) || !fs.existsSync(abs)) { console.error('restore archive must be under state/backups/dsh'); process.exit(2); }
+  if (spawnSync('tar', ['-xzf', abs, '-C', root], {stdio:'inherit'}).status !== 0) process.exit(1);
+  console.log('restored ' + abs); process.exit(0);
+}
 if (flag('backup') && result.compatible) {
   const dest = path.join(root, 'state/backups/dsh'); fs.mkdirSync(dest,{recursive:true});
   const out = path.join(dest, `dsh-${result.current_version}-to-${target}-${new Date().toISOString().replace(/[-:]/g,'').slice(0,15)}.tar.gz`);
