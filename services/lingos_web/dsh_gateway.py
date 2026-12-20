@@ -112,6 +112,19 @@ class DshGateway:
 
         return DeepSeekHarness
 
+    def _record_eoc(self, code: int, symbol: str, reason: str, detail: str) -> None:
+        try:
+            import time as _t
+            rec = {"eoc": f"EOC-DSH-{code:05d}", "code": code, "category": "DSH",
+                   "symbol": symbol, "severity": "critical", "reason": reason,
+                   "detail": str(detail)[:500], "component": "dsh_gateway",
+                   "stage": "runtime", "timestamp": _t.strftime("%Y-%m-%dT%H:%M:%S%z")}
+            p = Path(self.root) / "state" / "eoc_last.json"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(__import__("json").dumps(rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+
     def _ensure(self) -> bool:
         if not self.enabled:
             self._last_error = "DSH gateway disabled"
@@ -132,6 +145,7 @@ class DshGateway:
                         pass
                     self._harness = None
                     self._last_error = "DSH runtime exited; cooling down"
+                    self._record_eoc(80301, "LINGOS_DSH_CRASHED", "PROCESS_EXIT", self._last_error)
                     self._fail_until = time.time() + 10.0
                 else:
                     return True
@@ -171,6 +185,7 @@ class DshGateway:
                         pass
                 self._harness = None
                 self._last_error = _safe_error(exc)
+                self._record_eoc(80302, "LINGOS_DSH_START_TIMEOUT", "START_FAILED", self._last_error)
                 self._fail_until = time.time() + 10.0
                 return False
 
