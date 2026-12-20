@@ -5,6 +5,7 @@
  */
 
 #include "exit_status.h"
+#include "eoc.h"
 #include "../common/data_path.h"
 #include "../common/safe_string.h"
 #include "../lib/log_extra.h"

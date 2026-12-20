@@ -6,6 +6,7 @@
  */
 
 #include "repair_mode.h"
+#include "eoc.h"
 #include "exit_status.h"
 #include "backup.h"
 #include "../common/safe_string.h"
