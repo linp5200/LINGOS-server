@@ -164,6 +164,10 @@ AI/CI 审查通过
 
 强制安装不等于强制授予权限。
 
+无容器运行时（当前宿主）的降级策略：强制安装只进入
+/LINGOS/state/plugin_quarantine/<sha256>/，保存 package.tgz 与 metadata.json；
+不进入 DSH profile，不加载、不执行，插件访问能力为零；审查通过后才允许进入受控安装流程。
+
 未审查插件沙箱能力：
 
 ```text
