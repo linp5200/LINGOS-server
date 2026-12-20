@@ -109,9 +109,32 @@ def main() -> int:
     ap.add_argument("--root", default="/LINGOS")
     ap.add_argument("--export", action="store_true", help="write tar.gz and print path")
     ap.add_argument("--json", action="store_true", help="print JSON")
+    ap.add_argument("--view", action="store_true", help="print all diagnostic sections for terminal viewing")
     a = ap.parse_args()
     root = Path(a.root)
     data = collect(root)
+    if a.view:
+        print("=== LINGOS 诊断信息 ===")
+        print(f"生成时间: {data.get('generated_at')}")
+        print(f"版本: {data.get('build_version')}")
+        print(f"boot_id: {data.get('boot_id')}")
+        print(f"运行时间: {data.get('uptime')}")
+        print(f"负载: {data.get('loadavg')}")
+        print("\n=== EOC ===")
+        print(json.dumps(data.get("eoc_last") or {}, ensure_ascii=False, indent=2))
+        print("\n=== exit_status ===")
+        print(data.get("exit_status") or "(无)")
+        print("\n=== 内存 ===")
+        print(data.get("meminfo") or "(无)")
+        print("\n=== cgroup ===")
+        for k, v in (data.get("cgroup") or {}).items():
+            print(f"[{k}]\n{v or '(无)'}")
+        print("\n=== 内核 ===")
+        print(json.dumps(data.get("kernel") or {}, ensure_ascii=False, indent=2))
+        print("\n=== 日志尾部 ===")
+        for path, text in (data.get("logs") or {}).items():
+            print(f"--- {path} ---\n{text or '(无)'}")
+        return 0
     if a.export:
         try:
             print(str(export_archive(root, data)))

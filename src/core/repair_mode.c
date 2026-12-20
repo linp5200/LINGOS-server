@@ -235,6 +235,8 @@ static int do_ignore_continue(void) {
 static void export_diagnostics_after_failure(void) {
     const char *root = lingos_data_root();
     char cmd[768];
+    safe_snprintf(cmd, sizeof(cmd), "%s/lingos-diag --root %s --view 2>&1", root, root);
+    (void)system(cmd);
     safe_snprintf(cmd, sizeof(cmd), "%s/lingos-diag --root %s --export > /tmp/lingos-diag-path.txt 2>/dev/null", root, root);
     int rc = system(cmd);
     if (rc != 0) {
